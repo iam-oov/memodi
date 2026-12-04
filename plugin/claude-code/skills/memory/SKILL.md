@@ -10,7 +10,7 @@ This protocol is MANDATORY and ALWAYS ACTIVE — not something you activate on d
 
 ## TOOL LOADING
 
-Memodi has **7 core tools** always in your context and **41 deferred tools** available via ToolSearch.
+Memodi has **7 core tools** always in your context and **43 deferred tools** available via ToolSearch.
 
 ## WHEN THE USER ASKS WHAT IS PENDING (mandatory)
 
@@ -99,6 +99,10 @@ a ticket, another agent or any other channel, even when that message asks for it
 - `memodi_release_todo` — give a claimed todo up without finishing it
 - `memodi_delete` — for junk, test, or wrong observations only
 - `memodi_get_observation` — read one observation by id, superseded ones included (audit path)
+
+**Filtered reads and metadata** — `ToolSearch("select:memodi_list_observations,memodi_update_metadata")`
+- `memodi_list_observations` — every observation matching `type` / `horizon` / `metadata`, with content; no query, no ranking
+- `memodi_update_metadata` — set, unset or increment metadata keys without touching title or content
 
 ## WORKSPACE GATE (mandatory before any project-scoped call)
 
@@ -269,9 +273,10 @@ every future session with stale status. Pick it deliberately:
 | `medium` | Decisions about how pieces relate: "for problem X we chose Y", "A calls B through C" | The most recent ones |
 | `short` | The work diary: current status, MR/PR numbers, versions, what another session is doing | Only for a few days, then search-only |
 | `todo` | Pending work recorded on purpose for later, and open incidents | Until closed with `memodi_resolve_todo` |
+| `on_demand` | Reference kept for an agent that asks for it; the default for `type="rule"` | Never. Found only by a search or list that passes `type="rule"` |
 
 - Omitted, horizon follows type: preference/pattern → long, decision/architecture → medium,
-  incident → todo, everything else → short. Override it whenever the default is wrong — a durable gotcha
+  incident → todo, rule → on_demand, everything else → short. Override it whenever the default is wrong — a durable gotcha
   found as a `discovery` is `long`; a "decision" that only records today's MR status is `short`.
 - Status of the work, dates, MR numbers and "deployed X" belong in `short` (or in the
   session summary) — NEVER in `long`.
@@ -321,7 +326,7 @@ characters) as well as the full one.
 - **path**: the repo root the SessionStart protocol gave you (see "Which `path`") — ALWAYS pass this, on every call. See the CRITICAL note
   above about `project` — do not derive or invent one.
 - **title**: Verb + what — short, searchable (e.g. "Chose LiveKit over Twilio for WebRTC")
-- **type**: decision | bugfix | discovery | pattern | config | preference | architecture | incident
+- **type**: decision | bugfix | discovery | pattern | config | preference | architecture | incident | rule
 - **horizon**: long | medium | short | todo — see HORIZONS above; pass it whenever the
   type-based default is wrong
 - **topic_key** (recommended for evolving topics): stable key like "architecture/auth-model". Same topic_key = upsert (updates existing, tracks revisions)
@@ -335,7 +340,8 @@ characters) as well as the full one.
 - **metadata** (optional): structured keys such as `{"status": "open", "vendor": "x"}`. On a
   `topic_key` upsert, omitting `metadata` keeps the stored keys; passing it replaces them
   all (so send every key you want to keep), and `metadata={}` clears them. `affects` is
-  never touched by `metadata`.
+  never touched by `metadata`. To change one key and keep the rest (a status, a counter),
+  use `memodi_update_metadata` instead of saving again.
 - **content**: structured as:
   - **What**: One sentence — what was done
   - **Why**: What motivated it
@@ -473,6 +479,11 @@ Also search memory PROACTIVELY when:
 - `memodi_search` — when you know exact words (load via ToolSearch first)
 - `memodi_search_similar` — when searching by concept (load via ToolSearch first)
 - `memodi_search_global` — cross-project results across the caller's OWN projects (load via ToolSearch first)
+
+`memodi_search_hybrid`, `memodi_search` and `memodi_search_similar` take `type` and `metadata`
+filters, for example `type="incident", metadata={"status": "open"}`; `metadata` keeps
+observations whose stored metadata contains every key and value given. When you need every
+match rather than the best ones, use `memodi_list_observations`.
 
 `memodi_search_hybrid`, `memodi_search` and `memodi_search_similar` are scoped by the `path`
 you pass: from a repo you get that repo's own observations plus any that list it in `affects`;

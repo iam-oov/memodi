@@ -37,6 +37,16 @@ MAX_LINKS = 20
 
 MAX_AFFECTS = 20
 
+MAX_METADATA_KEYS = 20
+
+MAX_METADATA_KEY = 64
+
+MAX_METADATA_BYTES = 16 * 1024
+
+MAX_LIST_LIMIT = 200
+
+RESERVED_METADATA_KEYS = frozenset({"affects"})
+
 _LINK_RE = re.compile(r"\[\[([^\[\]]{1,256})\]\]")
 
 
@@ -86,6 +96,65 @@ def _ensure_affected_projects(
     for name in created:
         repository.get_or_create_project(name, workspace_id=workspace_id)
     return created
+
+
+def _read_filters(
+    type: str | None = None,
+    metadata: dict | None = None,
+    horizon: str | None = None,
+) -> dict:
+    if type and type not in repository.ALLOWED_TYPES:
+        raise ValueError(
+            f"type must be one of: {', '.join(sorted(repository.ALLOWED_TYPES))}"
+        )
+    if horizon and horizon not in repository.ALLOWED_HORIZONS:
+        raise ValueError(
+            f"horizon must be one of: {', '.join(repository.ALLOWED_HORIZONS)}"
+        )
+    if metadata is not None and not isinstance(metadata, dict):
+        raise ValueError("metadata must be an object of keys to match")
+    return {"type": type or None, "metadata": metadata or None}
+
+
+def _metadata_key(key: object) -> str:
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("metadata keys must be non-empty strings")
+    if len(key) > MAX_METADATA_KEY:
+        raise ValueError(f"metadata keys take at most {MAX_METADATA_KEY} characters")
+    if key in RESERVED_METADATA_KEYS:
+        raise ValueError(
+            f"metadata key '{key}' is managed by memodi_save and cannot be changed here"
+        )
+    return key
+
+
+def _metadata_changes(
+    set_values: dict | None, unset: list[str] | None, increment: dict | None
+) -> tuple[dict, list[str], dict[str, int]]:
+    if set_values is not None and not isinstance(set_values, dict):
+        raise ValueError("set must be an object of keys and values")
+    if unset is not None and not isinstance(unset, list):
+        raise ValueError("unset must be a list of keys")
+    if increment is not None and not isinstance(increment, dict):
+        raise ValueError("increment must be an object of keys and whole numbers")
+    to_set = {_metadata_key(key): value for key, value in (set_values or {}).items()}
+    to_unset = list(dict.fromkeys(_metadata_key(key) for key in (unset or [])))
+    to_increment = {
+        _metadata_key(key): amount for key, amount in (increment or {}).items()
+    }
+    for key, amount in to_increment.items():
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount == 0:
+            raise ValueError(f"increment for '{key}' must be a non-zero whole number")
+    names = [*to_set, *to_unset, *to_increment]
+    if not names:
+        raise ValueError("pass at least one of set, unset or increment")
+    if len(names) != len(dict.fromkeys(names)):
+        raise ValueError("a key can appear in only one of set, unset and increment")
+    if len(names) > MAX_METADATA_KEYS:
+        raise ValueError(f"at most {MAX_METADATA_KEYS} keys per call")
+    if len(json.dumps(to_set).encode()) > MAX_METADATA_BYTES:
+        raise ValueError(f"set takes at most {MAX_METADATA_BYTES} bytes of JSON")
+    return to_set, to_unset, to_increment
 
 
 def _search_scope(proj: dict) -> dict:
@@ -253,7 +322,11 @@ def _apply_supersedes(
 
 
 def _attach_related(
-    ack: dict, embedding: list[float], observation_id: str, workspace_id: str
+    ack: dict,
+    embedding: list[float],
+    observation_id: str,
+    workspace_id: str,
+    include_on_demand: bool = False,
 ) -> None:
     """Look up existing observations similar to the one just saved and
     attach them as `related` when there is anything worth surfacing.
@@ -269,6 +342,7 @@ def _attach_related(
             workspace_id=workspace_id,
             embedding=embedding,
             exclude_id=observation_id,
+            include_on_demand=include_on_demand,
         )
         rollback()
         if related:
@@ -368,7 +442,13 @@ def save(
         ack["projects_created"] = projects_created
     if supersedes is not None:
         _apply_supersedes(ack, supersedes, str(obs["id"]), proj["workspace_id"])
-    _attach_related(ack, embedding, str(obs["id"]), proj["workspace_id"])
+    _attach_related(
+        ack,
+        embedding,
+        str(obs["id"]),
+        proj["workspace_id"],
+        include_on_demand=obs.get("horizon") == repository.ON_DEMAND_HORIZON,
+    )
     _attach_links(ack, obs["content"], obs.get("topic_key"), proj["workspace_id"])
     return json.dumps(ack, default=str)
 
@@ -382,13 +462,15 @@ def search(
     project: str | None = None,
     type: str | None = None,
     limit: int = 10,
+    metadata: dict | None = None,
 ) -> str:
     _ensure()
+    filters = _read_filters(type, metadata)
     proj = resolve_project(user_id, machine, path, project)
     results = repository.search_observations(
         **_search_scope(proj),
+        **filters,
         query=query,
-        type=type,
         limit=limit,
         workspace_id=proj["workspace_id"],
     )
@@ -666,6 +748,100 @@ def list_todos(
         },
         default=str,
     )
+
+
+@handle_errors
+def list_observations(
+    path: str,
+    user_id: str,
+    machine: str,
+    project: str | None = None,
+    type: str | None = None,
+    horizon: str | None = None,
+    metadata: dict | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> str:
+    _ensure()
+    filters = _read_filters(type, metadata, horizon)
+    if not 1 <= limit <= MAX_LIST_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_LIST_LIMIT}")
+    if offset < 0:
+        raise ValueError("offset must be 0 or greater")
+    proj = resolve_project(user_id, machine, path, project)
+    rows = repository.list_observations(
+        **_search_scope(proj),
+        **filters,
+        horizon=horizon or None,
+        workspace_id=proj["workspace_id"],
+        limit=limit + 1,
+        offset=offset,
+    )
+    has_more = len(rows) > limit
+    listing: dict = {
+        "observations": serialize_observations(rows[:limit]),
+        "has_more": has_more,
+    }
+    if has_more:
+        listing["next_offset"] = offset + limit
+    return json.dumps(listing, default=str)
+
+
+@handle_errors
+def update_metadata(
+    path: str,
+    user_id: str,
+    machine: str,
+    observation_id: str,
+    set: dict | None = None,
+    unset: list[str] | None = None,
+    increment: dict | None = None,
+) -> str:
+    _ensure()
+    obs_id = _observation_id(observation_id)
+    if obs_id is None:
+        raise ValueError(INVALID_OBSERVATION_ID)
+    to_set, to_unset, to_increment = _metadata_changes(set, unset, increment)
+    workspace = require_workspace(user_id, machine, path)
+    updated = repository.update_observation_metadata(
+        obs_id, workspace["id"], to_set, to_unset, to_increment
+    )
+    if updated is None:
+        return json.dumps(
+            {
+                "updated": False,
+                "error": _metadata_refusal(
+                    obs_id, observation_id, workspace["id"], to_increment
+                ),
+            },
+            default=str,
+        )
+    return json.dumps({"updated": True, **updated}, default=str)
+
+
+def _metadata_refusal(
+    obs_id: str, given_id: str, workspace_id: str, increments: dict[str, int]
+) -> str:
+    current = repository.get_observation(obs_id, workspace_id=workspace_id)
+    rollback()
+    if current is None:
+        return f"Observation '{given_id}' not found"
+    if current.get("superseded_by"):
+        return (
+            f"Observation '{given_id}' was superseded by "
+            f"{current['superseded_by']}; update that one instead"
+        )
+    stored = current.get("metadata") or {}
+    not_numbers = [
+        key
+        for key in increments
+        if key in stored
+        and (isinstance(stored[key], bool) or not isinstance(stored[key], int | float))
+    ]
+    if not_numbers:
+        keys = ", ".join(not_numbers)
+        return f"cannot increment {keys}: the stored value is not a number"
+    return f"Observation '{given_id}' changed while it was being updated; retry"
 
 
 @handle_errors
@@ -976,6 +1152,7 @@ def search_global(
     user_id: str, query: str, type: str | None = None, limit: int = 10
 ) -> str:
     _ensure()
+    type = _read_filters(type)["type"]
     results = repository.search_observations_global(
         query=query, owner_user_id=user_id, type=type, limit=limit
     )
@@ -1109,14 +1286,18 @@ def search_similar(
     query: str,
     project: str | None = None,
     limit: int = 10,
+    type: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     _ensure()
     from memodi.embeddings import generate_embedding
 
+    filters = _read_filters(type, metadata)
     proj = resolve_project(user_id, machine, path, project)
     embedding = generate_embedding(query)
     results = repository.search_similar(
         **_search_scope(proj),
+        **filters,
         embedding=embedding,
         limit=limit,
         workspace_id=proj["workspace_id"],
@@ -1132,14 +1313,18 @@ def search_hybrid(
     query: str,
     project: str | None = None,
     limit: int = 10,
+    type: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     _ensure()
     from memodi.embeddings import generate_embedding
 
+    filters = _read_filters(type, metadata)
     proj = resolve_project(user_id, machine, path, project)
     embedding = generate_embedding(query)
     results = repository.search_hybrid(
         **_search_scope(proj),
+        **filters,
         query=query,
         embedding=embedding,
         limit=limit,

@@ -42,6 +42,7 @@ Real per-user accounts, not a single shared key:
 - `path` (the caller's cwd) is an explicit per-call parameter on every project-scoped tool — never inferred from the api key or machine
 - Unregistered path → `{"type": "not_started"}`; missing or invalid key → `{"type": "not_authenticated"}` — both self-describing errors, no silent auto-creation of projects or workspaces
 - Key revocation is manual and explicit: `/memodi:logout` deletes the calling key's row from `api_keys` server-side and cleans up the local config; there is no other revocation path
+- Keys carry no scope: any key can read, write and delete every workspace of its user. An automated client must never hand memodi tools to its model; `docs/headless-clients.md` is the required setup
 - No-paste login: `install.sh` and `/memodi:login` obtain the key via a loopback listener on `127.0.0.1:<kernel-assigned-port>` — `GET /login?port=&nonce=` redirects the browser back to it with `?key=&nonce=&email=`, so the key never touches argv, shell history, or a paste prompt; falls back to the paste flow when python3, a browser, or the round-trip itself isn't available
 
 ## CI/CD Pipeline
