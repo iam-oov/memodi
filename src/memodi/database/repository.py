@@ -49,9 +49,12 @@ ALLOWED_TYPES = {
     "architecture",
     "session",
     "incident",
+    "rule",
 }
 
-ALLOWED_HORIZONS = ("todo", "long", "medium", "short")
+ON_DEMAND_HORIZON = "on_demand"
+
+ALLOWED_HORIZONS = ("todo", "long", "medium", "short", ON_DEMAND_HORIZON)
 
 _HORIZON_BY_TYPE = {
     "preference": "long",
@@ -59,11 +62,46 @@ _HORIZON_BY_TYPE = {
     "decision": "medium",
     "architecture": "medium",
     "incident": "todo",
+    "rule": ON_DEMAND_HORIZON,
 }
 
 
 def horizon_for_type(type: str) -> str:
     return _HORIZON_BY_TYPE.get(type, "short")
+
+
+def _on_demand_filter(asked_for: bool = False, alias: str = "") -> str:
+    if asked_for:
+        return ""
+    col = f"{alias}." if alias else ""
+    return f"AND {col}horizon <> '{ON_DEMAND_HORIZON}'"
+
+
+def _asks_for_on_demand(type: str | None, horizon: str | None) -> bool:
+    return horizon == ON_DEMAND_HORIZON or (
+        bool(type) and horizon_for_type(type) == ON_DEMAND_HORIZON
+    )
+
+
+def _read_filter(
+    type: str | None = None,
+    metadata: dict | None = None,
+    horizon: str | None = None,
+    alias: str = "",
+) -> tuple[str, list]:
+    col = f"{alias}." if alias else ""
+    clauses = [_on_demand_filter(_asks_for_on_demand(type, horizon), alias)]
+    params: list = []
+    if type:
+        clauses.append(f"AND {col}type = %s")
+        params.append(type)
+    if horizon:
+        clauses.append(f"AND {col}horizon = %s")
+        params.append(horizon)
+    if metadata:
+        clauses.append(f"AND {col}metadata @> %s::jsonb")
+        params.append(json.dumps(metadata))
+    return " ".join(clause for clause in clauses if clause), params
 
 
 def get_or_create_workspace(name: str, owner_user_id: str) -> dict:
@@ -860,8 +898,10 @@ def search_observations(
     workspace_id: str | None = None,
     project_name: str | None = None,
     inherited_ids: str | list[str] | None = None,
+    metadata: dict | None = None,
 ) -> list[dict]:
     conn = get_connection()
+    flt, flt_params = _read_filter(type, metadata, alias="o" if workspace_id else "")
     if workspace_id:
         scope, scope_params = _project_scope(
             project_ids, project_name, alias="o", inherited_ids=inherited_ids
@@ -876,8 +916,9 @@ def search_observations(
               AND o.superseded_by IS NULL
               AND o.search_vector @@ q
               {scope}
+              {flt}
         """
-        params: list = [query, workspace_id, *scope_params]
+        params: list = [query, workspace_id, *scope_params, *flt_params]
     else:
         scope, scope_params = _project_scope(
             project_ids, project_name, inherited_ids=inherited_ids
@@ -889,12 +930,9 @@ def search_observations(
               AND superseded_by IS NULL
               AND search_vector @@ query
               {scope}
+              {flt}
         """
-        params = [query, *scope_params]
-
-    if type:
-        base += " AND o.type = %s" if workspace_id else " AND type = %s"
-        params.append(type)
+        params = [query, *scope_params, *flt_params]
 
     base += " ORDER BY rank DESC LIMIT %s"
     params.append(limit)
@@ -910,7 +948,8 @@ def search_observations_global(
     limit: int = 10,
 ) -> list[dict]:
     conn = get_connection()
-    base = """
+    flt, flt_params = _read_filter(type, alias="o")
+    base = f"""
         SELECT o.*, p.name AS project_name, ts_rank(o.search_vector, q) AS rank
         FROM observations o
         JOIN projects p ON p.id = o.project_id
@@ -920,12 +959,9 @@ def search_observations_global(
           AND o.superseded_by IS NULL
           AND o.search_vector @@ q
           AND w.owner_user_id = %s
+          {flt}
     """
-    params: list = [query, owner_user_id]
-
-    if type:
-        base += " AND o.type = %s"
-        params.append(type)
+    params: list = [query, owner_user_id, *flt_params]
 
     base += " ORDER BY rank DESC LIMIT %s"
     params.append(limit)
@@ -1060,6 +1096,7 @@ def search_observations_by_workspace(
           AND p.workspace_id = %s
           AND o.deleted_at IS NULL AND o.superseded_by IS NULL
           AND o.search_vector @@ to_tsquery('simple', q.tsq)
+          {_on_demand_filter(alias="o")}
           {scope}
           {live}
         ORDER BY rank DESC LIMIT %s
@@ -1149,6 +1186,7 @@ def get_context_observations(
             WHERE p.workspace_id = %s
               AND o.deleted_at IS NULL
               AND o.superseded_by IS NULL
+              {_on_demand_filter(alias="o")}
               {scope}
               {live}
         )
@@ -1759,9 +1797,12 @@ def search_similar(
     workspace_id: str | None = None,
     project_name: str | None = None,
     inherited_ids: str | list[str] | None = None,
+    type: str | None = None,
+    metadata: dict | None = None,
 ) -> list[dict]:
     conn = get_connection()
     query_embedding = str(embedding)
+    flt, flt_params = _read_filter(type, metadata, alias="o" if workspace_id else "")
     if workspace_id:
         scope, scope_params = _project_scope(
             project_ids, project_name, alias="o", inherited_ids=inherited_ids
@@ -1776,6 +1817,7 @@ def search_similar(
               AND o.superseded_by IS NULL
               AND o.embedding IS NOT NULL
               {scope}
+              {flt}
             ORDER BY o.embedding <=> %s::vector
             LIMIT %s
             """,
@@ -1783,6 +1825,7 @@ def search_similar(
                 query_embedding,
                 workspace_id,
                 *scope_params,
+                *flt_params,
                 query_embedding,
                 limit,
             ),
@@ -1799,10 +1842,11 @@ def search_similar(
               AND superseded_by IS NULL
               AND embedding IS NOT NULL
               {scope}
+              {flt}
             ORDER BY embedding <=> %s::vector
             LIMIT %s
             """,
-            (query_embedding, *scope_params, query_embedding, limit),
+            (query_embedding, *scope_params, *flt_params, query_embedding, limit),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -1818,6 +1862,7 @@ def find_related_observations(
     exclude_id: str,
     limit: int = 3,
     min_similarity: float = MIN_RELATED_SIMILARITY,
+    include_on_demand: bool = False,
 ) -> list[dict]:
     """Most similar existing observations across the whole workspace.
 
@@ -1841,7 +1886,7 @@ def find_related_observations(
     # the bar is a distance ceiling because Postgres sorts NaN above every
     # float — a zero-norm embedding must fail the bar, not pass it.
     rows = conn.execute(
-        """
+        f"""
         SELECT id, title, topic_key, project, 1 - distance AS similarity
         FROM (
             SELECT o.id, o.title, o.topic_key, p.name AS project,
@@ -1853,6 +1898,7 @@ def find_related_observations(
               AND o.deleted_at IS NULL
               AND o.superseded_by IS NULL
               AND o.embedding IS NOT NULL
+              {_on_demand_filter(include_on_demand, "o")}
             ORDER BY o.embedding <=> %s::vector
             LIMIT %s
         ) candidates
@@ -1895,7 +1941,7 @@ def _has_recent_similar_activity(
     """
     conn = get_connection()
     row = conn.execute(
-        """
+        f"""
         SELECT 1
         FROM observations m
         CROSS JOIN LATERAL (
@@ -1907,6 +1953,7 @@ def _has_recent_similar_activity(
               AND o2.deleted_at IS NULL
               AND o2.superseded_by IS NULL
               AND o2.embedding IS NOT NULL
+              {_on_demand_filter(alias="o2")}
               AND o2.created_at > now() - make_interval(days => %s)
             ORDER BY m.embedding <=> o2.embedding
             LIMIT %s
@@ -1977,6 +2024,7 @@ def find_consolidation_clusters(
               AND o.deleted_at IS NULL
               AND o.superseded_by IS NULL
               AND o.embedding IS NOT NULL
+              {_on_demand_filter(alias="o")}
               AND o.created_at <= now() - make_interval(days => %s)
               {theme_filter}
         )
@@ -2091,10 +2139,14 @@ def search_hybrid(
     workspace_id: str | None = None,
     project_name: str | None = None,
     inherited_ids: str | list[str] | None = None,
+    type: str | None = None,
+    metadata: dict | None = None,
 ) -> list[dict]:
     conn = get_connection()
     query_embedding = str(embedding)
     k = 60  # RRF constant
+    flt, flt_params = _read_filter(type, metadata)
+    outer_flt, outer_flt_params = _read_filter(type, metadata, alias="o")
 
     # Both ranking CTEs and the outer join each need the scope: a CTE that
     # still ranked the whole workspace would let foreign rows crowd out the
@@ -2118,6 +2170,7 @@ def search_hybrid(
               AND superseded_by IS NULL
               AND search_vector @@ plainto_tsquery('simple', %s)
               {scope}
+              {flt}
         ),
         semantic AS (
             SELECT id,
@@ -2127,9 +2180,18 @@ def search_hybrid(
               AND superseded_by IS NULL
               AND embedding IS NOT NULL
               {scope}
+              {flt}
         )
     """
-    cte_params = [query, query, *scope_params, query_embedding, *scope_params]
+    cte_params = [
+        query,
+        query,
+        *scope_params,
+        *flt_params,
+        query_embedding,
+        *scope_params,
+        *flt_params,
+    ]
     if workspace_id:
         tail = f"""
             SELECT o.*,
@@ -2144,10 +2206,19 @@ def search_hybrid(
               AND o.superseded_by IS NULL
               AND (k.id IS NOT NULL OR s.id IS NOT NULL)
               {outer_scope}
+              {outer_flt}
             ORDER BY rrf_score DESC
             LIMIT %s
         """
-        params = [*cte_params, k, k, workspace_id, *outer_params, limit]
+        params = [
+            *cte_params,
+            k,
+            k,
+            workspace_id,
+            *outer_params,
+            *outer_flt_params,
+            limit,
+        ]
     else:
         tail = f"""
             SELECT o.*,
@@ -2160,12 +2231,98 @@ def search_hybrid(
               AND o.superseded_by IS NULL
               AND (k.id IS NOT NULL OR s.id IS NOT NULL)
               {outer_scope}
+              {outer_flt}
             ORDER BY rrf_score DESC
             LIMIT %s
         """
-        params = [*cte_params, k, k, *outer_params, limit]
+        params = [*cte_params, k, k, *outer_params, *outer_flt_params, limit]
     rows = conn.execute(cte + tail, params).fetchall()
     return [dict(r) for r in rows]
+
+
+def list_observations(
+    project_ids: str | list[str] | None,
+    workspace_id: str,
+    type: str | None = None,
+    metadata: dict | None = None,
+    horizon: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    project_name: str | None = None,
+    inherited_ids: str | list[str] | None = None,
+) -> list[dict]:
+    conn = get_connection()
+    scope, scope_params = _project_scope(
+        project_ids, project_name, alias="o", inherited_ids=inherited_ids
+    )
+    flt, flt_params = _read_filter(type, metadata, horizon, alias="o")
+    rows = conn.execute(
+        f"""
+        SELECT o.*, p.name AS project
+        FROM observations o
+        JOIN projects p ON p.id = o.project_id
+        WHERE p.workspace_id = %s
+          AND o.deleted_at IS NULL
+          AND o.superseded_by IS NULL
+          {scope}
+          {flt}
+        ORDER BY o.updated_at DESC, o.id
+        LIMIT %s OFFSET %s
+        """,
+        (workspace_id, *scope_params, *flt_params, limit, offset),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def update_observation_metadata(
+    observation_id: str,
+    workspace_id: str,
+    set_values: dict,
+    unset_keys: list[str],
+    increments: dict[str, int],
+) -> dict | None:
+    conn = get_connection()
+    expression = "(COALESCE(o.metadata, '{}'::jsonb) - %s::text[]) || %s::jsonb"
+    params: list = [unset_keys, json.dumps(set_values)]
+    guards = ""
+    guard_params: list = []
+    for key, amount in increments.items():
+        expression = (
+            f"jsonb_set({expression}, ARRAY[%s::text], to_jsonb("
+            "COALESCE((o.metadata->>%s::text)::numeric, 0) + %s::numeric))"
+        )
+        params.extend([key, key, amount])
+        guards += (
+            " AND (NOT (COALESCE(o.metadata, '{}'::jsonb) ? %s::text)"
+            " OR jsonb_typeof(o.metadata->%s::text) = 'number')"
+        )
+        guard_params.extend([key, key])
+    bumps_updated_at = bool(set_values or unset_keys)
+    row = conn.execute(
+        f"""
+        UPDATE observations o
+        SET metadata = {expression},
+            updated_at = CASE WHEN %s THEN now() ELSE o.updated_at END
+        FROM projects p
+        WHERE o.id = %s
+          AND p.id = o.project_id
+          AND p.workspace_id = %s
+          AND o.deleted_at IS NULL
+          AND o.superseded_by IS NULL
+          {guards}
+        RETURNING o.id, o.title, o.type, o.topic_key, o.horizon, o.metadata,
+                  o.updated_at
+        """,
+        (
+            *params,
+            bumps_updated_at,
+            observation_id,
+            workspace_id,
+            *guard_params,
+        ),
+    ).fetchone()
+    conn.commit()
+    return dict(row) if row else None
 
 
 def get_observations_without_embedding(

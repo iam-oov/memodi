@@ -70,6 +70,8 @@ The Claude Code hooks send memodi the **repo root**, not the raw folder you are 
 - **Codex-native memory workflow** - the Codex plugin bundles the MCP connection and a skill for orientation, activation, recall, and proactive saves
 - **Memory horizons** - every observation is `long` (durable knowledge), `medium` (decisions on how pieces relate), `short` (the work diary, loaded only for 7 days by default, `MEMODI_SHORT_HORIZON_DAYS`) or `todo` (pending until `memodi_resolve_todo`, reopened with `memodi_reopen_todo`); `memodi_context` loads by horizon so status updates never bury durable knowledge
 - **Incidents** - `type="incident"` tracks a case (a production bug, an outage) as an open `todo` until it is resolved; each phase upserts the same `topic_key`, its structured `metadata` survives upserts that omit it, and `memodi_search(type="incident")` finds only cases
+- **On-demand memory** - `horizon="on_demand"` (the default for `type="rule"`) keeps an observation out of every session: `memodi_context`, the per-prompt hook, `related` and consolidation never surface it, and search returns it only when `type="rule"` is passed. It is how an automated client keeps its own reference data in your workspace without it reaching your sessions; see [docs/headless-clients.md](docs/headless-clients.md)
+- **Filters and metadata updates** - the path-scoped searches take `type` and `metadata` filters, `memodi_list_observations` returns every match with content, and `memodi_update_metadata` sets, unsets or atomically increments metadata keys without rewriting the observation
 - **Todo claims** - a session claims a `todo` before working on it (`memodi_claim_todo`), so two sessions never take the same one; the claim expires on its own (120 minutes by default, `MEMODI_TODO_CLAIM_MINUTES`, or a per-claim `lease_minutes`), carries a readable holder label, the plan's location and its current phase, and the session-start digest shows it as `[be37] Rotate the key · in progress F-2/4 (Fix) · Mi Todo Slack, 1h20m left · plan: …`. A claim means "I am looking at this", never permission to act. Resolving takes a one-line `outcome` that points to the conclusions
 - **Todo plans** - the plan for a todo lives on the todo itself (`plan_md`, written with `memodi_todo_progress`), so another session on any machine can pick it up where it stopped. Plans are scaffolding, not knowledge: they are never searched, and they are deleted `MEMODI_PLAN_GRACE_DAYS` (7) after the todo is resolved; every resolve purges every expired plan on the server. The owner reads a note and its plan in the browser at `/o/<id>`, behind the Google login and a signed session cookie (`MEMODI_SESSION_SECRET`, `MEMODI_SESSION_DAYS`); other accounts get a 404. Set `MEMODI_PUBLIC_URL` so the digest prints clickable plan links
 - **Session digest in Claude Code** - opening a session prints your open todos and the pending next steps from the last session, right in the terminal
@@ -271,7 +273,7 @@ Real per-user accounts, not a shared key:
 - Unregistered path → `{"type": "not_started"}`; missing or invalid key → `{"type": "not_authenticated"}`
 - Switching accounts on the same machine needs no new code: a different user's key resolves to its own memories, never the previous user's. Run `/memodi:logout` to revoke this machine's key before logging in as someone else
 
-## MCP Tools (48)
+## MCP Tools (50)
 
 Every project-scoped tool takes `path` (the caller's cwd) and resolves it against a registered workspace.
 
@@ -280,9 +282,11 @@ Every project-scoped tool takes `path` (the caller's cwd) and resolves it agains
 | Tool                                 | Description                                                                                              |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `memodi_save`                        | Save an observation (auto-generates embedding); `affects` attributes one observation to several projects |
-| `memodi_search`                      | Keyword search                                                                                           |
-| `memodi_search_similar`              | Semantic search                                                                                          |
-| `memodi_search_hybrid`               | Keyword + semantic with RRF                                                                              |
+| `memodi_search`                      | Keyword search; `type` and `metadata` filters                                                            |
+| `memodi_search_similar`              | Semantic search; `type` and `metadata` filters                                                           |
+| `memodi_search_hybrid`               | Keyword + semantic with RRF; `type` and `metadata` filters                                               |
+| `memodi_list_observations`           | Every observation matching `type` / `horizon` / `metadata`, with content, paged                          |
+| `memodi_update_metadata`             | Set, unset or atomically increment metadata keys without touching title or content                       |
 | `memodi_context`                     | Last session summary + observation pointers grouped by horizon (todo, long, medium, recent short)        |
 | `memodi_search_global`               | Search across all your projects (user-scoped)                                                            |
 | `memodi_backfill`                    | Embeddings for old observations                                                                          |

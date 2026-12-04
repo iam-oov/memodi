@@ -135,8 +135,9 @@ def memodi_save(
 
     type must be one of: decision, discovery, bugfix, pattern,
     config, preference, architecture, session (an end-of-session
-    summary), or incident (a tracked case such as a production bug,
-    open until resolved).
+    summary), incident (a tracked case such as a production bug,
+    open until resolved), or rule (a standing instruction kept for an
+    agent that asks for it, never shown to a session on its own).
 
     horizon says how long the observation stays in front of the agent —
     type says what it is, horizon says how long it lives:
@@ -148,9 +149,14 @@ def memodi_save(
       session is doing. Loaded only while recent, then found only by search.
     - todo: pending work recorded on purpose for later. Loaded until closed
       with memodi_resolve_todo; memodi_reopen_todo brings it back.
+    - on_demand: kept out of every session. Never loaded by
+      memodi_context, never suggested on a prompt or on another save, and
+      returned by search only when the search passes type="rule". Still
+      readable with memodi_get_observation.
     Omitted, it follows type: preference/pattern -> long,
-    decision/architecture -> medium, incident -> todo, anything else ->
-    short. A topic_key upsert keeps the stored horizon unless you pass one.
+    decision/architecture -> medium, incident -> todo, rule -> on_demand,
+    anything else -> short. A topic_key upsert keeps the stored horizon
+    unless you pass one.
 
     Call PROACTIVELY after any significant event — don't wait
     to be asked. path is the caller's cwd — memodi resolves it to a
@@ -267,17 +273,31 @@ def memodi_search(
     project: str | None = None,
     type: str | None = None,
     limit: int = 10,
+    metadata: dict | None = None,
 ) -> str:
     """Keyword search across saved observations.
 
     Use when you need exact term matches. For meaning-based
     search, prefer memodi_search_hybrid.
+
+    Pass type to keep one kind of observation, and metadata to keep only
+    those whose stored metadata contains every key and value you give,
+    for example metadata={"status": "active"}. Observations saved with
+    horizon on_demand (the default for type rule) are returned only when
+    type="rule" is passed.
     """
     caller = _caller(ctx)
     if isinstance(caller, str):
         return caller
     return memory.search(
-        path, caller["user_id"], caller["machine"], query, project, type, limit
+        path,
+        caller["user_id"],
+        caller["machine"],
+        query,
+        project,
+        type,
+        limit,
+        metadata,
     )
 
 
@@ -297,7 +317,8 @@ def memodi_context(
     Observations come grouped by horizon, up to `limit` each, in this
     order: open todos, long-term knowledge, the most recent medium-term
     decisions, and the short-term diary from the last few days. Older
-    diary entries are left out but still found by search.
+    diary entries are left out but still found by search. Observations
+    saved with horizon on_demand are never loaded here.
 
     Observations arrive as pointers to keep the once-per-session
     load cheap. Read any that matters with memodi_get_observation(id),
@@ -350,6 +371,9 @@ def memodi_search_global(
 
     Use when the user asks 'have we solved this before?' or you
     suspect prior art in another repo.
+
+    Observations saved with horizon on_demand are returned only when
+    type="rule" is passed.
     """
     caller = _caller(ctx)
     if isinstance(caller, str):
@@ -374,6 +398,90 @@ def memodi_get_observation(ctx: Context, path: str, observation_id: str) -> str:
         return caller
     return memory.get_observation(
         path, caller["user_id"], caller["machine"], observation_id
+    )
+
+
+@mcp.tool()
+def memodi_list_observations(
+    ctx: Context,
+    path: str,
+    project: str | None = None,
+    type: str | None = None,
+    horizon: str | None = None,
+    metadata: dict | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> str:
+    """List observations by filter, with their full content, most recently
+    updated first. No query and no ranking: use it when you need every
+    observation that matches, not the best matches for a question.
+
+    Filters combine: type, horizon, and metadata (keeps observations whose
+    stored metadata contains every key and value you give, for example
+    metadata={"status": "active"}). Observations saved with horizon
+    on_demand are listed only when type="rule" or horizon="on_demand" is
+    passed.
+
+    Reads the same scope as search: from a repo, its own observations plus
+    those naming it in affects and the workspace root's untargeted ones;
+    from the registered root, the whole workspace.
+
+    limit is 1 to 200. When has_more is true, call again with
+    offset=next_offset.
+    """
+    caller = _caller(ctx)
+    if isinstance(caller, str):
+        return caller
+    return memory.list_observations(
+        path,
+        caller["user_id"],
+        caller["machine"],
+        project,
+        type,
+        horizon,
+        metadata,
+        limit,
+        offset,
+    )
+
+
+@mcp.tool()
+def memodi_update_metadata(
+    ctx: Context,
+    path: str,
+    observation_id: str,
+    set: dict | None = None,
+    unset: list[str] | None = None,
+    increment: dict | None = None,
+) -> str:
+    """Change an observation's metadata without touching its title or
+    content: no new revision, no re-embedding.
+
+    - set: keys to write, each replacing the stored value as a whole.
+    - unset: keys to remove.
+    - increment: counters to add to, for example {"applied": 1}; a missing
+      counter starts at 0, a negative number subtracts. Concurrent
+      increments never lose an update.
+
+    All changes in one call apply together or not at all. Keys are
+    top-level only, a key can appear in only one of the three, and
+    affects is managed by memodi_save. Every other stored key is kept,
+    unlike a memodi_save upsert, which replaces metadata as a whole.
+
+    Use it for state that moves on its own schedule, such as a status or
+    a usage counter. observation_id is the full id.
+    """
+    caller = _caller(ctx)
+    if isinstance(caller, str):
+        return caller
+    return memory.update_metadata(
+        path,
+        caller["user_id"],
+        caller["machine"],
+        observation_id,
+        set,
+        unset,
+        increment,
     )
 
 
@@ -802,37 +910,75 @@ def memodi_rename_workspace(ctx: Context, old_name: str, new_name: str) -> str:
 
 @mcp.tool()
 def memodi_search_similar(
-    ctx: Context, path: str, query: str, project: str | None = None, limit: int = 10
+    ctx: Context,
+    path: str,
+    query: str,
+    project: str | None = None,
+    limit: int = 10,
+    type: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     """Semantic (vector) search — finds observations by meaning
     even when exact words differ.
 
     Use when keyword search returns nothing or the user's query
     is conceptual ('how did we handle auth?').
+
+    Pass type to keep one kind of observation, and metadata to keep only
+    those whose stored metadata contains every key and value you give,
+    for example metadata={"status": "active"}. Observations saved with
+    horizon on_demand (the default for type rule) are returned only when
+    type="rule" is passed.
     """
     caller = _caller(ctx)
     if isinstance(caller, str):
         return caller
     return memory.search_similar(
-        path, caller["user_id"], caller["machine"], query, project, limit
+        path,
+        caller["user_id"],
+        caller["machine"],
+        query,
+        project,
+        limit,
+        type,
+        metadata,
     )
 
 
 @mcp.tool()
 def memodi_search_hybrid(
-    ctx: Context, path: str, query: str, project: str | None = None, limit: int = 10
+    ctx: Context,
+    path: str,
+    query: str,
+    project: str | None = None,
+    limit: int = 10,
+    type: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     """Best-of-both search — combines keyword (BM25) and
     semantic (vector) via Reciprocal Rank Fusion.
 
     DEFAULT search tool: use this unless you specifically need
     only keyword or only semantic results.
+
+    Pass type to keep one kind of observation, and metadata to keep only
+    those whose stored metadata contains every key and value you give,
+    for example metadata={"status": "active"}. Observations saved with
+    horizon on_demand (the default for type rule) are returned only when
+    type="rule" is passed.
     """
     caller = _caller(ctx)
     if isinstance(caller, str):
         return caller
     return memory.search_hybrid(
-        path, caller["user_id"], caller["machine"], query, project, limit
+        path,
+        caller["user_id"],
+        caller["machine"],
+        query,
+        project,
+        limit,
+        type,
+        metadata,
     )
 
 
