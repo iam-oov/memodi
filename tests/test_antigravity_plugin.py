@@ -197,6 +197,7 @@ def test_session_start_hook_emits_protojson_and_opens_session(
             "path": str(workspace),
             "client_session_id": "conv-123",
         }
+        assert not any(r["path"] == "/mcp" for r in server.requests)
 
 
 def test_session_start_hook_warns_when_unauthenticated(tmp_path: Path) -> None:
@@ -300,6 +301,7 @@ def test_prompt_search_hook_gates_on_invocation_zero_and_injects_matches(
         msg = output["injectSteps"][0]["systemMessage"]["systemMessage"]
         assert "Use Streamable HTTP for MCP" in msg
         assert "architecture/mcp" in msg
+        assert not any(r["path"] == "/mcp" for r in server.requests)
 
 
 def test_print_digest_script_prints_plain_text_and_is_silent_on_empty(

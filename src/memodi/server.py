@@ -33,7 +33,105 @@ CORE_TOOLS: set[str] = {
     "memodi_list_todos",
 }
 
-mcp = FastMCP(
+class _SSEFlushMiddleware:
+    """Flush Streamable HTTP SSE headers immediately and guard invalid GET probes.
+
+    FastMCP's GET /mcp handler opens an idle EventSourceResponse whose first
+    byte is sse_starlette's keep-alive ping after 15 seconds. Reverse proxies
+    (notably Cloudflare Tunnel) buffer HTTP response headers until the first
+    body chunk arrives, stalling MCP clients for ~15s during connection setup.
+
+    Emitting an SSE comment (`: connected\\n\\n`) right after http.response.start
+    flushes headers in milliseconds while keeping the server-to-client SSE
+    notification stream open and spec-compliant for every MCP client. Rejecting
+    GET /mcp requests that do not accept text/event-stream before reaching the
+    session manager also prevents leaking idle server sessions on plain probes.
+    """
+
+    def __init__(self, app, mcp_path: str = "/mcp") -> None:
+        self.app = app
+        self.mcp_path = mcp_path
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("path") != self.mcp_path:
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "")
+        if method == "GET":
+            accept = ",".join(
+                value.decode("latin-1").lower()
+                for name, value in (scope.get("headers") or ())
+                if name.lower() == b"accept"
+            )
+            if "text/event-stream" not in accept:
+                body = json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": "server-error",
+                        "error": {
+                            "code": -32000,
+                            "message": (
+                                "Not Acceptable: Client must accept text/event-stream"
+                            ),
+                        },
+                    }
+                ).encode()
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 406,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode()),
+                        ],
+                    }
+                )
+                await send(
+                    {"type": "http.response.body", "body": body, "more_body": False}
+                )
+                return
+
+        async def send_with_flush(message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or ())
+                content_type = ""
+                has_accel = False
+                for name, value in headers:
+                    lower = name.lower()
+                    if lower == b"content-type":
+                        content_type = value.decode("latin-1").lower()
+                    elif lower == b"x-accel-buffering":
+                        has_accel = True
+                is_sse = content_type.startswith("text/event-stream")
+                if is_sse and not has_accel:
+                    headers.append((b"x-accel-buffering", b"no"))
+                    message = {**message, "headers": headers}
+                await send(message)
+                if method == "GET" and message.get("status") == 200 and is_sse:
+                    await send(
+                        {
+                            "type": "http.response.body",
+                            "body": b": connected\n\n",
+                            "more_body": True,
+                        }
+                    )
+                return
+            await send(message)
+
+        await self.app(scope, receive, send_with_flush)
+
+
+class _MemodiFastMCP(FastMCP):
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        app.add_middleware(
+            _SSEFlushMiddleware, mcp_path=self.settings.streamable_http_path
+        )
+        return app
+
+
+mcp = _MemodiFastMCP(
     "memodi",
     host=settings.host,
     port=8787,

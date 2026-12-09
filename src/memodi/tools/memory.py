@@ -517,16 +517,38 @@ def _clip(text: str, width: int = _DIGEST_LINE_WIDTH) -> str:
     return text[: width - 1].rstrip() + "…"
 
 
+_PLAIN_SECTION_RE = re.compile(
+    r"^(?:\*\*)?"
+    r"(goal|accomplished|next steps|relevant files|gotchas|notes|blockers|"
+    r"pending|decisions|open questions)"
+    r"(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$",
+    re.IGNORECASE,
+)
+_LIST_PREFIX_RE = re.compile(r"^(?:[-*•]+\s*|\d+[.)]\s+)")
+
+
 def _summary_sections(summary: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
     current = None
     for line in summary.splitlines():
         stripped = line.strip()
+        if not stripped:
+            continue
         if stripped.startswith("#"):
-            current = stripped.lstrip("#").strip().lower()
+            current = (
+                stripped.lstrip("#").strip().rstrip(":").strip("*").strip().lower()
+            )
             sections.setdefault(current, [])
-        elif current is not None and stripped:
-            sections[current].append(stripped.lstrip("-*").strip())
+        elif match := _PLAIN_SECTION_RE.match(stripped):
+            current = match.group(1).strip().lower()
+            sections.setdefault(current, [])
+            inline = match.group(2).strip()
+            if inline:
+                sections[current].append(_LIST_PREFIX_RE.sub("", inline).strip())
+        elif current is not None:
+            item = _LIST_PREFIX_RE.sub("", stripped).strip()
+            if item:
+                sections[current].append(item)
     return sections
 
 
