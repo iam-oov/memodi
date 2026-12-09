@@ -35,9 +35,7 @@ class TestReadPackageVersion:
     def test_ignores_other_dunder_assignments(self, tmp_path: Path) -> None:
         about = tmp_path / "__about__.py"
         about.write_text(
-            '__author__ = "someone"\n'
-            '__version__ = "2.0.0"\n'
-            '__license__ = "MIT"\n'
+            '__author__ = "someone"\n__version__ = "2.0.0"\n__license__ = "MIT"\n'
         )
         assert read_package_version(about) == "2.0.0"
 
@@ -66,9 +64,7 @@ class TestWritePluginVersion:
     def test_preserves_other_fields(self, tmp_path: Path) -> None:
         plugin = tmp_path / "plugin.json"
         plugin.write_text(
-            json.dumps(
-                {"name": "memodi", "version": "1.0.0", "author": {"name": "x"}}
-            )
+            json.dumps({"name": "memodi", "version": "1.0.0", "author": {"name": "x"}})
         )
         write_plugin_version(plugin, "2.0.0")
         data = json.loads(plugin.read_text())
@@ -216,11 +212,16 @@ def _write_fixture_files(
     plugin.write_text(json.dumps({"version": plugin_version}))
     codex_plugin = tmp_path / "codex-plugin.json"
     codex_plugin.write_text(json.dumps({"version": plugin_version}))
+    antigravity_plugin = tmp_path / "antigravity-plugin.json"
+    antigravity_plugin.write_text(json.dumps({"version": plugin_version}))
     marketplace = tmp_path / "marketplace.json"
     marketplace.write_text(json.dumps({"plugins": [{"version": marketplace_version}]}))
     monkeypatch.setattr(sync_plugin_version, "ABOUT_FILE", about)
     monkeypatch.setattr(sync_plugin_version, "PLUGIN_FILE", plugin)
     monkeypatch.setattr(sync_plugin_version, "CODEX_PLUGIN_FILE", codex_plugin)
+    monkeypatch.setattr(
+        sync_plugin_version, "ANTIGRAVITY_PLUGIN_FILE", antigravity_plugin
+    )
     monkeypatch.setattr(sync_plugin_version, "MARKETPLACE_FILE", marketplace)
 
 
@@ -246,6 +247,7 @@ class TestMainCheck:
         error = capsys.readouterr().err
         assert "claude plugin.json=0.9.0" in error
         assert "codex plugin.json=0.9.0" in error
+        assert "antigravity plugin.json=0.9.0" in error
 
     def test_fails_when_only_codex_plugin_json_is_out_of_sync(
         self,
@@ -259,6 +261,19 @@ class TestMainCheck:
         )
         assert sync_plugin_version.main(["--check"]) == 1
         assert "codex plugin.json=0.9.0" in capsys.readouterr().err
+
+    def test_fails_when_only_antigravity_plugin_json_is_out_of_sync(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        _write_fixture_files(tmp_path, monkeypatch, "1.0.0", "1.0.0", "1.0.0")
+        sync_plugin_version.ANTIGRAVITY_PLUGIN_FILE.write_text(
+            json.dumps({"version": "0.9.0"})
+        )
+        assert sync_plugin_version.main(["--check"]) == 1
+        assert "antigravity plugin.json=0.9.0" in capsys.readouterr().err
 
     def test_fails_when_marketplace_json_out_of_sync(
         self,
@@ -283,6 +298,12 @@ class TestMainWrite:
         )
         assert (
             json.loads(sync_plugin_version.CODEX_PLUGIN_FILE.read_text())["version"]
+            == "2.0.0"
+        )
+        assert (
+            json.loads(sync_plugin_version.ANTIGRAVITY_PLUGIN_FILE.read_text())[
+                "version"
+            ]
             == "2.0.0"
         )
         assert (

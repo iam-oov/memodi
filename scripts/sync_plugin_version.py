@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ABOUT_FILE = ROOT / "src" / "memodi" / "__about__.py"
 PLUGIN_FILE = ROOT / "plugin" / "claude-code" / ".claude-plugin" / "plugin.json"
 CODEX_PLUGIN_FILE = ROOT / "plugins" / "memodi" / ".codex-plugin" / "plugin.json"
+ANTIGRAVITY_PLUGIN_FILE = ROOT / "plugin" / "antigravity" / "plugin.json"
 MARKETPLACE_FILE = ROOT / ".claude-plugin" / "marketplace.json"
 
 VERSION_RE = re.compile(r"""^__version__\s*=\s*["']([^"']+)["']""", re.MULTILINE)
@@ -71,6 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     pkg = read_package_version(ABOUT_FILE)
     plugin = read_plugin_version(PLUGIN_FILE)
     codex_plugin = read_plugin_version(CODEX_PLUGIN_FILE)
+    antigravity_plugin = read_plugin_version(ANTIGRAVITY_PLUGIN_FILE)
     marketplace = read_marketplace_version(MARKETPLACE_FILE)
 
     if args.check:
@@ -79,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
             mismatched.append(f"claude plugin.json={plugin}")
         if pkg != codex_plugin:
             mismatched.append(f"codex plugin.json={codex_plugin}")
+        if pkg != antigravity_plugin:
+            mismatched.append(f"antigravity plugin.json={antigravity_plugin}")
         if pkg != marketplace:
             mismatched.append(f"marketplace.json={marketplace}")
         if mismatched:
@@ -105,6 +109,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         write_plugin_version(CODEX_PLUGIN_FILE, pkg)
         print(f"Updated Codex plugin.json: {codex_plugin} -> {pkg}")
+
+    if pkg == antigravity_plugin:
+        print(f"Antigravity plugin.json already in sync at {pkg}")
+    else:
+        write_plugin_version(ANTIGRAVITY_PLUGIN_FILE, pkg)
+        print(f"Updated Antigravity plugin.json: {antigravity_plugin} -> {pkg}")
 
     if pkg == marketplace:
         print(f"marketplace.json already in sync at {pkg}")

@@ -1,0 +1,23 @@
+{
+  "memodi": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/session-start.sh",
+        "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "./scripts/session-digest.sh",
+        "timeout": 8
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./scripts/prompt-search.sh",
+        "timeout": 10
+      }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "memodi",
+  "displayName": "Memodi",
+  "version": "0.37.0",
+  "description": "Persistent distributed memory across workspaces, projects, and machines with hybrid search, session hooks, and a knowledge graph.",
+  "author": {
+    "name": "Osvaldo Hinojosa",
+    "email": "osvaldo.javier14@gmail.com",
+    "url": "https://github.com/iam-oov"
+  },
+  "homepage": "https://github.com/iam-oov/memodi",
+  "repository": "https://github.com/iam-oov/memodi",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "mcp",
+    "antigravity",
+    "knowledge-graph",
+    "semantic-search"
+  ],
+  "suggestedPrompts": [
+    "Activate Memodi for this workspace and load its context",
+    "What is pending in this workspace?",
+    "Search Memodi for prior decisions related to this task"
+  ]
+}

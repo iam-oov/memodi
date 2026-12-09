@@ -2,7 +2,7 @@
 
 ## What is this?
 
-MCP server (Python) that gives Codex and Claude Code persistent, distributed memory across workspaces and projects. The coding agent is the brain — memodi is the persistence layer.
+MCP server (Python) that gives Antigravity (`agy`), Codex, and Claude Code persistent, distributed memory across workspaces and projects. The coding agent is the brain — memodi is the persistence layer.
 
 ## Architecture
 
@@ -94,6 +94,28 @@ plugins/memodi/
 `install-codex.sh` performs login, persists `MEMODI_API_KEY` and
 `MEMODI_MACHINE`, adds this repository as a Codex marketplace, and installs the
 plugin. Codex does not receive the Claude Code-specific hooks or slash commands.
+
+The Antigravity (`agy`) distribution is a native Antigravity plugin:
+
+```
+plugin/antigravity/
+├── plugin.json                         — native Antigravity plugin manifest
+├── hooks.json                          — SessionStart (session open + digest) and PreInvocation (prompt search) hooks
+├── rules/AGENTS.md                     — always-on memory protocol (< 24 KB limit)
+├── scripts/resolve_path.py             — repo-root / git-worktree / MEMODI_PATH resolver
+├── scripts/session-start.sh            — opens session via /hooks/session-start and emits protojson injectSteps
+├── scripts/session-digest.sh           — fetches /hooks/digest and displays inline user_markdown (Antigravity App)
+├── scripts/print-digest.sh             — prints /hooks/digest to the terminal on interactive `agy` launch
+├── scripts/prompt-search.sh            — PreInvocation (invocationNum == 0) keyword search via /hooks/prompt-search
+└── skills/
+    ├── memodi-start/SKILL.md           — /memodi-start
+    ├── memodi-end/SKILL.md             — /memodi-end
+    ├── memodi-forget/SKILL.md          — /memodi-forget
+    ├── memodi-login/SKILL.md           — /memodi-login (+ scripts/login.sh, login_listener.py)
+    └── memodi-logout/SKILL.md          — /memodi-logout
+```
+
+`install-agy.sh` performs login, installs the plugin via `agy plugin install`, configures the global remote MCP server via `agy mcp add` (marking the 7 core tools as `eager: true`), grants `mcp(memodi/*)` in `~/.gemini/antigravity-cli/settings.json`, and persists `MEMODI_API_KEY` and `MEMODI_MACHINE` in the shell rc file.
 
 ### Activation flow (user-driven, silent otherwise)
 

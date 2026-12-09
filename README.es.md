@@ -11,7 +11,7 @@
   <img src="public/img/logo_repo.png" alt="memodi logo" width="600">
 </p>
 
-**Memoria Distribuida** - servidor MCP que le da a Codex y Claude Code memoria persistente entre workspaces, proyectos y maquinas. Guarda decisiones, bugs y descubrimientos de forma proactiva y los recupera por keyword, semantica o grafo - sin llamadas extra a LLMs.
+**Memoria Distribuida** - servidor MCP que le da a Antigravity (`agy`), Codex y Claude Code memoria persistente entre workspaces, proyectos y maquinas. Guarda decisiones, bugs y descubrimientos de forma proactiva y los recupera por keyword, semantica o grafo - sin llamadas extra a LLMs.
 
 Una sola instancia de PostgreSQL hace todo: document store (JSONB), busqueda semantica (pgvector) y grafo de conocimiento (Apache AGE).
 
@@ -109,6 +109,35 @@ curl -sf https://raw.githubusercontent.com/iam-oov/memodi/main/uninstall-codex.s
 ```
 
 Por ahora el plugin de Codex aporta las tools MCP y el comportamiento dirigido por la skill. Los hooks de sesion y slash commands exclusivos de Claude Code no se instalan en Codex.
+
+## Quick start para Antigravity (`agy`)
+
+Necesitas [Antigravity CLI (`agy`)](https://antigravity.google). `install-agy.sh` instala el plugin nativo de Antigravity (reglas always-on, hooks de `SessionStart` + digest + `PreInvocation` prompt-search y comandos `/memodi-start`, `/memodi-end`, `/memodi-forget`, `/memodi-login`, `/memodi-logout`), configura el servidor MCP remoto con las 7 tools core en modo `eager`, agrega el permiso `mcp(memodi/*)` y persiste `MEMODI_API_KEY` y `MEMODI_MACHINE`:
+
+```bash
+curl -sf https://raw.githubusercontent.com/iam-oov/memodi/main/install-agy.sh | sh
+```
+
+O desde un clon local de este repo:
+
+```bash
+./install-agy.sh
+```
+
+Para instalar en una maquina headless (o reutilizando una key ya configurada con Claude Code / Codex):
+
+```bash
+export MEMODI_API_KEY=mmd_...
+curl -sf https://raw.githubusercontent.com/iam-oov/memodi/main/install-agy.sh | sh
+```
+
+Abre una sesion nueva de `agy` en la carpeta que quieras recordar y corre `/memodi-start` (si la carpeta ya estaba registrada en esta maquina desde Claude Code, la memoria carga automaticamente en tu proxima sesion).
+
+Desinstala con:
+
+```bash
+curl -sf https://raw.githubusercontent.com/iam-oov/memodi/main/uninstall-agy.sh | sh
+```
 
 ## Quick start para Claude Code
 
