@@ -55,7 +55,6 @@ fi
 AUTH_HEADERS="-H X-Memodi-Api-Key:${MEMODI_API_KEY}"
 [ -n "$MACHINE" ] && AUTH_HEADERS="$AUTH_HEADERS -H X-Memodi-Machine:${MACHINE}"
 
-# --- Open the session over plain HTTP (also verifies server connectivity; opt-in inert on not_started/not_authenticated) ---
 PAYLOAD=$(CWD="$CWD" SESSION_ID="$SESSION_ID" python3 -c "
 import json, os
 payload = {'path': os.environ['CWD']}
@@ -102,7 +101,6 @@ on EVERY memodi call this session, never the folder itself.
 "
 fi
 
-# --- Emit context-loading protocol ---
 emit_system_message <<EOF
 ## Memodi Memory — Session Start (resolve silently)
 

@@ -34,20 +34,6 @@ CORE_TOOLS: set[str] = {
 }
 
 class _SSEFlushMiddleware:
-    """Flush Streamable HTTP SSE headers immediately and guard invalid GET probes.
-
-    FastMCP's GET /mcp handler opens an idle EventSourceResponse whose first
-    byte is sse_starlette's keep-alive ping after 15 seconds. Reverse proxies
-    (notably Cloudflare Tunnel) buffer HTTP response headers until the first
-    body chunk arrives, stalling MCP clients for ~15s during connection setup.
-
-    Emitting an SSE comment (`: connected\\n\\n`) right after http.response.start
-    flushes headers in milliseconds while keeping the server-to-client SSE
-    notification stream open and spec-compliant for every MCP client. Rejecting
-    GET /mcp requests that do not accept text/event-stream before reaching the
-    session manager also prevents leaking idle server sessions on plain probes.
-    """
-
     def __init__(self, app, mcp_path: str = "/mcp") -> None:
         self.app = app
         self.mcp_path = mcp_path
