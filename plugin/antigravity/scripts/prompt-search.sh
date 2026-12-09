@@ -48,12 +48,6 @@ MACHINE="${MEMODI_MACHINE:-$(hostname 2>/dev/null)}"
 AUTH_HEADERS="-H X-Memodi-Api-Key:${MEMODI_API_KEY}"
 [ -n "$MACHINE" ] && AUTH_HEADERS="$AUTH_HEADERS -H X-Memodi-Machine:${MACHINE}"
 
-# --- Check connectivity before searching ---
-if ! curl -s -o /dev/null --max-time 2 $AUTH_HEADERS "${MEMODI_URL}/mcp" 2>/dev/null; then
-  printf '{}\n'
-  exit 0
-fi
-
 PAYLOAD=$(CWD="$CWD" PARSED="$PARSED" python3 -c "
 import json, os
 data = json.loads(os.environ['PARSED'])

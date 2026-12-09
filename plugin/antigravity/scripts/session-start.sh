@@ -55,8 +55,17 @@ fi
 AUTH_HEADERS="-H X-Memodi-Api-Key:${MEMODI_API_KEY}"
 [ -n "$MACHINE" ] && AUTH_HEADERS="$AUTH_HEADERS -H X-Memodi-Machine:${MACHINE}"
 
-# --- Check connectivity ---
-if ! curl -s -o /dev/null --max-time 2 $AUTH_HEADERS "${MEMODI_URL}/mcp" 2>/dev/null; then
+PAYLOAD=$(CWD="$CWD" SESSION_ID="$SESSION_ID" python3 -c "
+import json, os
+payload = {'path': os.environ['CWD']}
+if os.environ.get('SESSION_ID'):
+    payload['client_session_id'] = os.environ['SESSION_ID']
+print(json.dumps(payload))
+" 2>/dev/null)
+if ! curl -s -o /dev/null --max-time 3 -X POST $AUTH_HEADERS \
+  -H "Content-Type: application/json" \
+  -d "$PAYLOAD" \
+  "${MEMODI_URL}/hooks/session-start" 2>/dev/null; then
   emit_system_message <<'EOF'
 ## Memodi — CONNECTION FAILED
 
@@ -64,7 +73,7 @@ The memodi server is not reachable. Memory tools will NOT work this session.
 
 Possible fixes:
 - Check that MEMODI_API_KEY is set in your environment
-- Verify the server is up: `curl -s -o /dev/null -w '%{http_code}\n' https://memodi.valdoh.com/mcp` (any HTTP code means reachable)
+- Verify the server is up: `curl -s -o /dev/null -w '%{http_code}\n' https://memodi.valdoh.com/login` (any HTTP code means reachable)
 - For local dev: `docker compose up -d` in the memodi repo
 
 You can still work normally, but observations will NOT be persisted.
@@ -92,7 +101,6 @@ on EVERY memodi call this session, never the folder itself.
 "
 fi
 
-# --- Emit context-loading protocol BEFORE the session-start POST ---
 emit_system_message <<EOF
 ## Memodi Memory — Session Start (resolve silently)
 
@@ -128,18 +136,5 @@ ends, call memodi_session_end with ${CLOSE_ARGS} Calling memodi_session_end
 yourself (or the user running /memodi-end) is how the next session gets a
 real recap.
 EOF
-
-# --- Open the session over plain HTTP (opt-in inert: not_started/not_authenticated are no-ops) ---
-PAYLOAD=$(CWD="$CWD" SESSION_ID="$SESSION_ID" python3 -c "
-import json, os
-payload = {'path': os.environ['CWD']}
-if os.environ.get('SESSION_ID'):
-    payload['client_session_id'] = os.environ['SESSION_ID']
-print(json.dumps(payload))
-" 2>/dev/null)
-curl -s -o /dev/null --max-time 5 -X POST $AUTH_HEADERS \
-  -H "Content-Type: application/json" \
-  -d "$PAYLOAD" \
-  "${MEMODI_URL}/hooks/session-start" 2>/dev/null || true
 
 exit 0
