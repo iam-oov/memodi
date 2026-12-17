@@ -197,7 +197,7 @@ agy mcp add --type http \
   -H "X-Memodi-Machine: ${MEMODI_MACHINE}" \
   memodi "$MEMODI_URL"
 
-# Mark the 7 core tools as eager so they are always ready without lazy lookup
+# Mark the 8 core tools as eager so they are always ready without lazy lookup
 MCP_CONFIG="$HOME/.gemini/config/mcp_config.json"
 if [ -f "$MCP_CONFIG" ] && command -v python3 >/dev/null 2>&1; then
   python3 - "$MCP_CONFIG" <<'PYEOF' 2>/dev/null || true
@@ -216,6 +216,7 @@ if isinstance(server, dict):
         "memodi_ping",
         "memodi_relate",
         "memodi_list_todos",
+        "memodi_resolve_todo",
     ):
         entry = tools.setdefault(name, {})
         if isinstance(entry, dict):

@@ -1629,8 +1629,9 @@ def get_open_todos_by_workspace(
     )
     rows = conn.execute(
         f"""
-        SELECT o.id, o.title, p.name AS project, o.claimed_by, o.claimed_label,
-               o.claimed_until,
+        SELECT o.id, o.title, p.name AS project, o.created_at,
+               COUNT(*) OVER() AS total_open,
+               o.claimed_by, o.claimed_label, o.claimed_until,
                o.plan_ref, o.phase_current, o.phase_total, o.phase_label,
                (o.plan_md IS NOT NULL) AS has_plan
         FROM observations o
@@ -1973,7 +1974,8 @@ def get_todos_for_owner(
         get_connection()
         .execute(
             f"""
-            SELECT o.id, o.title, o.type, o.topic_key, o.resolved_at, o.outcome,
+            SELECT o.id, o.title, o.type, o.topic_key, o.created_at,
+                   o.resolved_at, o.outcome,
                    o.claimed_by, o.claimed_label, o.claimed_until, o.plan_ref,
                    o.phase_current, o.phase_total, o.phase_label,
                    (o.plan_md IS NOT NULL) AS has_plan,

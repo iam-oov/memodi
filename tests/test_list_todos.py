@@ -250,3 +250,38 @@ async def test_list_todos_is_a_core_tool():
 
     assert "memodi_list_todos" in CORE_TOOLS
     assert not getattr(tools["memodi_list_todos"], "defer_loading", False)
+
+
+@pytest.mark.asyncio
+async def test_resolve_todo_is_a_core_tool():
+    tools = {t.name: t for t in await _list_tools_with_deferred()}
+
+    assert "memodi_resolve_todo" in CORE_TOOLS
+    assert not getattr(tools["memodi_resolve_todo"], "defer_loading", False)
+
+
+def test_open_todo_entry_carries_created_at_and_queued_for(repo):
+    # Open todos expose created_at and a compact queued_for duration (e.g. 5d7h59m);
+    # resolved todos keep created_at and omit queued_for.
+    open_id = _todo(repo, "Queued todo")
+    done_id = _todo(repo, "Finished todo")
+    conn = get_connection()
+    if conn.info.transaction_status != 0:
+        conn.rollback()
+    conn.execute(
+        "UPDATE observations"
+        " SET created_at = now() - interval '5 days 7 hours 59 minutes 15 seconds'"
+        " WHERE id = %s",
+        (open_id,),
+    )
+    conn.commit()
+    resolve_todo(path=repo["path"], observation_id=done_id, **_caller(repo))
+
+    listed = _listed(repo)
+    open_entry = next(t for t in listed["open"] if t["id"] == open_id)
+    done_entry = next(t for t in listed["recently_resolved"] if t["id"] == done_id)
+
+    assert open_entry["created_at"]
+    assert open_entry["queued_for"] == "5d7h59m"
+    assert done_entry["created_at"]
+    assert "queued_for" not in done_entry

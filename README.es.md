@@ -112,7 +112,7 @@ Por ahora el plugin de Codex aporta las tools MCP y el comportamiento dirigido p
 
 ## Quick start para Antigravity (`agy`)
 
-Necesitas [Antigravity CLI (`agy`)](https://antigravity.google). `install-agy.sh` instala el plugin nativo de Antigravity (reglas always-on, hooks de `SessionStart` + digest + `PreInvocation` prompt-search y comandos `/memodi-start`, `/memodi-end`, `/memodi-forget`, `/memodi-login`, `/memodi-logout`), configura el servidor MCP remoto con las 7 tools core en modo `eager`, agrega el permiso `mcp(memodi/*)` y persiste `MEMODI_API_KEY` y `MEMODI_MACHINE`:
+Necesitas [Antigravity CLI (`agy`)](https://antigravity.google). `install-agy.sh` instala el plugin nativo de Antigravity (reglas always-on, hooks de `SessionStart` + digest + `PreInvocation` prompt-search y comandos `/memodi-start`, `/memodi-end`, `/memodi-forget`, `/memodi-login`, `/memodi-logout`), configura el servidor MCP remoto con las 8 tools core en modo `eager`, agrega el permiso `mcp(memodi/*)` y persiste `MEMODI_API_KEY` y `MEMODI_MACHINE`:
 
 ```bash
 curl -sf https://raw.githubusercontent.com/iam-oov/memodi/main/install-agy.sh | sh

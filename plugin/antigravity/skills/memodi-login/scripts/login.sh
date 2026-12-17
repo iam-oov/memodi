@@ -88,6 +88,7 @@ if isinstance(server, dict):
         "memodi_ping",
         "memodi_relate",
         "memodi_list_todos",
+        "memodi_resolve_todo",
     ):
         entry = tools.setdefault(name, {})
         if isinstance(entry, dict):

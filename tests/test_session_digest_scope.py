@@ -7,8 +7,8 @@ import uuid
 
 import pytest
 
-from memodi.database.connection import ensure_schema
-from memodi.tools.memory import digest_for_session_start
+from memodi.database.connection import ensure_schema, get_connection
+from memodi.tools.memory import digest_for_session_start, save
 from memodi.tools.session import session_end, session_start
 
 SUMMARY = """## Goal
@@ -93,3 +93,80 @@ def test_digest_is_empty_in_a_folder_with_no_project_and_no_container(
 
     fresh = f"{registered_workspace['root']}/never-opened-{uuid.uuid4()}"
     assert _digest(registered_workspace, fresh) == ""
+
+
+def _save_todo(ws: dict, path: str, title: str) -> str:
+    return json.loads(
+        save(
+            path=path,
+            title=title,
+            content=f"{title} body",
+            type="decision",
+            horizon="todo",
+            user_id=ws["user_id"],
+            machine=ws["machine"],
+        )
+    )["id"]
+
+
+def _set_created_ago(obs_id: str, interval: str) -> None:
+    conn = get_connection()
+    if conn.info.transaction_status != 0:
+        conn.rollback()
+    conn.execute(
+        f"UPDATE observations SET created_at = now() - interval '{interval}'"
+        " WHERE id = %s",
+        (obs_id,),
+    )
+    conn.commit()
+
+
+def test_digest_shows_queued_duration_and_counter_without_child_name_in_child(
+    registered_workspace,
+):
+    # Inside a child repo: header shows [5 of 6], lines carry XdYhZm / XhYm / Xm
+    # queued durations, and the child project name is not repeated on each row.
+    child_name = f"child-repo-{uuid.uuid4().hex[:8]}"
+    child_path = f"{registered_workspace['root']}/{child_name}"
+    ids = [_save_todo(registered_workspace, child_path, f"Task {i}") for i in range(6)]
+    _set_created_ago(ids[5], "5 days 7 hours 59 minutes 15 seconds")
+    _set_created_ago(ids[4], "7 hours 5 minutes 15 seconds")
+    _set_created_ago(ids[3], "42 minutes 15 seconds")
+
+    digest = _digest(registered_workspace, child_path)
+    lines = digest.splitlines()
+
+    assert "open todos [5 of 6]" in lines[0]
+    task5 = next(line for line in lines if "Task 5" in line)
+    task4 = next(line for line in lines if "Task 4" in line)
+    task3 = next(line for line in lines if "Task 3" in line)
+    assert f"[{ids[5][:4]}] (5d7h59m) Task 5" in task5
+    assert f"[{ids[4][:4]}] (7h05m) Task 4" in task4
+    assert f"[{ids[3][:4]}] (42m) Task 3" in task3
+    assert child_name not in digest
+
+
+def test_digest_at_workspace_root_shows_child_project_and_counter(
+    registered_workspace,
+):
+    # At the workspace parent root: each todo line identifies its child project
+    # alongside the queued duration, and the header shows [x of N].
+    alpha = f"alpha-{uuid.uuid4().hex[:6]}"
+    beta = f"beta-{uuid.uuid4().hex[:6]}"
+    alpha_id = _save_todo(
+        registered_workspace, f"{registered_workspace['root']}/{alpha}", "Alpha work"
+    )
+    beta_id = _save_todo(
+        registered_workspace, f"{registered_workspace['root']}/{beta}", "Beta work"
+    )
+    _set_created_ago(alpha_id, "2 days 3 hours 4 minutes 15 seconds")
+    _set_created_ago(beta_id, "15 minutes 15 seconds")
+
+    digest = _digest(registered_workspace, registered_workspace["root"])
+    lines = digest.splitlines()
+
+    assert "open todos [2 of 2]" in lines[0]
+    alpha_line = next(line for line in lines if "Alpha work" in line)
+    beta_line = next(line for line in lines if "Beta work" in line)
+    assert f"[{alpha_id[:4]}] ({alpha} · 2d3h04m) Alpha work" in alpha_line
+    assert f"[{beta_id[:4]}] ({beta} · 15m) Beta work" in beta_line

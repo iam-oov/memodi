@@ -115,7 +115,7 @@ plugin/antigravity/
     └── memodi-logout/SKILL.md          — /memodi-logout
 ```
 
-`install-agy.sh` performs login, installs the plugin via `agy plugin install`, configures the global remote MCP server via `agy mcp add` (marking the 7 core tools as `eager: true`), grants `mcp(memodi/*)` in `~/.gemini/antigravity-cli/settings.json`, and persists `MEMODI_API_KEY` and `MEMODI_MACHINE` in the shell rc file.
+`install-agy.sh` performs login, installs the plugin via `agy plugin install`, configures the global remote MCP server via `agy mcp add` (marking the 8 core tools as `eager: true`), grants `mcp(memodi/*)` in `~/.gemini/antigravity-cli/settings.json`, and persists `MEMODI_API_KEY` and `MEMODI_MACHINE` in the shell rc file.
 
 ### Activation flow (user-driven, silent otherwise)
 
