@@ -229,7 +229,9 @@ def test_coordinator_digest_still_lists_a_child_todo(family):
     )
     assert "error" not in ack, ack
 
-    assert "Child pending migration" in _digest(family, family["coordinator_path"])
+    digest = _digest(family, family["coordinator_path"])
+    assert "Child pending migration" in digest
+    assert family["child_name"] in digest
 
 
 def test_child_digest_never_shows_the_coordinator_next_steps(family):

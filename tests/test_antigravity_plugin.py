@@ -140,6 +140,7 @@ def test_antigravity_rules_respects_size_cap_and_hook_contract() -> None:
     assert _lines_instructing(text, "memodi_session_start") == []
     assert "memodi_context" in text
     assert "memodi_list_todos" in text
+    assert "memodi_resolve_todo" in text
     assert "memodi_session_end" in text
     assert "not_started" in text
     assert "/memodi-start" in text
@@ -556,6 +557,7 @@ fi
         "memodi_ping",
         "memodi_relate",
         "memodi_list_todos",
+        "memodi_resolve_todo",
     ):
         assert tools[core_tool]["eager"] is True
 

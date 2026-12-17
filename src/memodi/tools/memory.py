@@ -584,8 +584,9 @@ def digest_for_session_start(path: str, user_id: str, machine: str) -> str:
         # repo's todo list in a folder that has never been worked in.
         return json.dumps({"digest": ""})
 
+    project_scope = scoped_project_names(workspace, path)
     todos = repository.get_open_todos_by_workspace(
-        workspace["id"], DIGEST_MAX_STEPS, **scoped_project_names(workspace, path)
+        workspace["id"], DIGEST_MAX_STEPS, **project_scope
     )
     last_session = repository.get_latest_session_summary(
         scope_ids, workspace_id=workspace["id"]
@@ -593,12 +594,19 @@ def digest_for_session_start(path: str, user_id: str, machine: str) -> str:
     sections = _summary_sections((last_session or {}).get("summary") or "")
     steps = sections.get("next steps", [])[:DIGEST_MAX_STEPS]
 
+    show_project = project_scope["project_names"] is None
     now = datetime.now(UTC)
     lines = []
     if todos:
-        lines.append(f"memodi — {workspace['name']} · open todos")
+        total_open = todos[0]["total_open"]
+        lines.append(
+            f"memodi — {workspace['name']} · open todos [{len(todos)} of {total_open}]"
+        )
         lines.extend(
-            _numbered((_todo_line(todo, now) for todo in todos), _TODO_LINE_WIDTH)
+            _numbered(
+                (_todo_line(todo, now, show_project=show_project) for todo in todos),
+                _TODO_LINE_WIDTH,
+            )
         )
     if steps:
         age = _relative_age(last_session["ended_at"], now)
@@ -637,9 +645,26 @@ def _time_left(until: datetime, now: datetime) -> str:
     return f"{hours}h{mins:02d}m" if hours else f"{mins}m"
 
 
-def _todo_line(todo: dict, now: datetime) -> str:
+def _queued_duration(since: datetime, now: datetime) -> str:
+    total_minutes = max(int((now - since).total_seconds() // 60), 0)
+    days, rem_minutes = divmod(total_minutes, 1440)
+    hours, mins = divmod(rem_minutes, 60)
+    if days:
+        return f"{days}d{hours}h{mins:02d}m"
+    if hours:
+        return f"{hours}h{mins:02d}m"
+    return f"{mins}m"
+
+
+def _todo_line(todo: dict, now: datetime, show_project: bool = False) -> str:
     short_id = str(todo["id"])[:TODO_PREFIX_MIN]
-    parts = [f"[{short_id}] {_clip(todo['title'], _TODO_TITLE_WIDTH)}"]
+    meta = []
+    if show_project and todo.get("project"):
+        meta.append(todo["project"])
+    if todo.get("created_at"):
+        meta.append(_queued_duration(todo["created_at"], now))
+    prefix = f"[{short_id}] ({' · '.join(meta)})" if meta else f"[{short_id}]"
+    parts = [f"{prefix} {_clip(todo['title'], _TODO_TITLE_WIDTH)}"]
     phase = _phase_text(todo)
     until = todo.get("claimed_until")
     if todo.get("claimed_by") and until and until > now:
@@ -737,6 +762,12 @@ def _todo_entry(row: dict, now: datetime) -> dict:
         "workspace": row["workspace"],
         "project": row["project"],
         "topic_key": row.get("topic_key"),
+        "created_at": row.get("created_at"),
+        "queued_for": (
+            _queued_duration(row["created_at"], now)
+            if row.get("created_at") and not row.get("resolved_at")
+            else None
+        ),
         "phase": _phase_text(row),
         "plan": row.get("plan_ref")
         or (plan_url(row["id"]) if row["has_plan"] else None),

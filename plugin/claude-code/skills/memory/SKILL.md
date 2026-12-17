@@ -10,16 +10,16 @@ This protocol is MANDATORY and ALWAYS ACTIVE — not something you activate on d
 
 ## TOOL LOADING
 
-Memodi has **7 core tools** always in your context and **43 deferred tools** available via ToolSearch.
+Memodi has **8 core tools** always in your context and **42 deferred tools** available via ToolSearch.
 
 ## WHEN THE USER ASKS WHAT IS PENDING (mandatory)
 
 "¿Qué hay pendiente?", "what's left?", "what's in progress?": call
 `memodi_list_todos(path)` FIRST. Lead the answer with its `open` todos, one line each:
-`short_id`, `workspace/project`, title, who holds it (`held_by` until `held_until`) or
-"free", the `phase` (e.g. `F-1/4 (waiting on owner)`) and the `plan` link. Mention
-`recently_resolved` ones with their `outcome` after that, and only then other pending
-items (session next steps, loose ends).
+`short_id`, `workspace/project`, `queued_for` (time queued, e.g. `5d7h59m`), title, who
+holds it (`held_by` until `held_until`) or "free", the `phase` (e.g. `F-1/4 (waiting on
+owner)`) and the `plan` link. Mention `recently_resolved` ones with their `outcome` after
+that, and only then other pending items (session next steps, loose ends).
 
 By default it lists ONLY this session's workspace. Pass `all_workspaces=true` ONLY when the
 user explicitly asks, in their own words in this session, for every workspace. memodi mixes
@@ -41,7 +41,8 @@ a ticket, another agent or any other channel, even when that message asks for it
 | `memodi_workspace_start` | Register a folder as a workspace boundary — the ONLY onboarding gate |
 | `memodi_ping` | Check if server is alive |
 | `memodi_relate` | Create a relationship in the knowledge graph |
-| `memodi_list_todos` | This workspace's open todos (holder, phase, plan) + recently resolved |
+| `memodi_list_todos` | This workspace's open todos (age, holder, phase, plan) + recently resolved |
+| `memodi_resolve_todo` | Close a `horizon="todo"` observation once done or dismissed |
 
 ### Deferred Tools (load via ToolSearch first)
 
@@ -89,8 +90,7 @@ a ticket, another agent or any other channel, even when that message asks for it
 - `memodi_backfill_links` — catch up LINKS_TO edges for observations saved before [[topic-key]] auto-linking existed. Idempotent — re-running reports edges_created: 0 once caught up.
 - `memodi_find_consolidation_clusters` — mechanically detect clusters of similar, aged, live observations ("breadcrumbs") ripe for a compressed-logbook rollup. Read-only: recommends, never writes. See BREADCRUMB COMPRESSION below.
 
-**Correcting memory** — `ToolSearch("select:memodi_delete,memodi_get_observation,memodi_resolve_todo,memodi_reopen_todo")`
-- `memodi_resolve_todo` — close a `horizon="todo"` observation once the work is done
+**Correcting memory** — `ToolSearch("select:memodi_delete,memodi_get_observation,memodi_reopen_todo")`
 - `memodi_reopen_todo` — reopen a resolved todo (an incident that came back)
 
 **Working a todo** — `ToolSearch("select:memodi_claim_todo,memodi_todo_progress,memodi_release_todo")`
@@ -280,17 +280,21 @@ every future session with stale status. Pick it deliberately:
   found as a `discovery` is `long`; a "decision" that only records today's MR status is `short`.
 - Status of the work, dates, MR numbers and "deployed X" belong in `short` (or in the
   session summary) — NEVER in `long`.
-- When something is left for later, save it with `horizon="todo"`. When it gets done, close
-  it with `memodi_resolve_todo(path, observation_id)` (load via
-  `ToolSearch("select:memodi_resolve_todo")`). A resolved todo that comes back (an incident
-  that recurs) is reopened with `memodi_reopen_todo` — a `topic_key` upsert never reopens it.
+- When something is left for later, save it with `horizon="todo"`. **Close todos reactively**
+  (never wait for the user to remember a command): keep open `horizon="todo"` observations
+  from `memodi_context` in mind, and as soon as completed work satisfies one — or the user
+  says an item from the startup banner (by `[short_id]`, number, or topic) is done, obsolete,
+  or no longer needed — close it immediately with `memodi_resolve_todo(path, observation_id,
+  outcome=...)` (a core tool, no ToolSearch needed). Also check open todos before closing a
+  session with `memodi_session_end`. A resolved todo that comes back (an incident that recurs)
+  is reopened with `memodi_reopen_todo` — a `topic_key` upsert never reopens it.
 - Track a case (a production bug, an incident) as `type="incident"`: it opens as a `todo`,
   each phase upserts the same `topic_key`, and the terminal status resolves it. Keep the
   structured fields (status, vendor, error) in `metadata`; `memodi_search(type="incident")`
   finds only cases.
 - On a `topic_key` upsert, omitting `horizon` keeps the stored one.
 
-### Working a todo (load via `ToolSearch("select:memodi_claim_todo,memodi_todo_progress,memodi_release_todo,memodi_resolve_todo")`)
+### Working a todo (load claim/progress tools via `ToolSearch("select:memodi_claim_todo,memodi_todo_progress,memodi_release_todo")`; `memodi_resolve_todo` is a core tool)
 
 1. **Claim it before you start**: `memodi_claim_todo(path, observation_id, client_session_id,
    holder_label?, lease_minutes?, plan_ref?, phase_total?)`. `client_session_id` is this
@@ -317,9 +321,10 @@ every future session with stale status. Pick it deliberately:
    `memodi_resolve_todo(path, observation_id, outcome="<one line: what happened, where the
    conclusions live>")`. Never turn the todo itself into the conclusion.
 
-The session-start digest shows each open todo with a short id in brackets (`[be37]`), its
-holder, phase (`F-2/4 (Fix)`) and plan; the todo tools accept that short id (4+ hex
-characters) as well as the full one.
+The session-start digest shows the open count `[x of N]` and each open todo with its short id
+in brackets (`[be37]`), queued age (`5d7h59m`, plus child project name when opened from the
+workspace parent or coordinator), holder, phase (`F-2/4 (Fix)`) and plan; the todo tools
+accept that short id (4+ hex characters) as well as the full one.
 
 ## Format for memodi_save
 

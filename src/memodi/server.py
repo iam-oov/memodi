@@ -31,6 +31,7 @@ CORE_TOOLS: set[str] = {
     "memodi_ping",
     "memodi_relate",
     "memodi_list_todos",
+    "memodi_resolve_todo",
 }
 
 
@@ -123,14 +124,17 @@ mcp = _MemodiFastMCP(
     host=settings.host,
     port=8787,
     instructions=(
-        "memodi provides 7 core tools (always available) and "
+        "memodi provides 8 core tools (always available) and "
         "deferred tools (load via ToolSearch). Core: "
         "memodi_save, memodi_search_hybrid, memodi_context, "
         "memodi_workspace_start, memodi_ping, memodi_relate, "
-        "memodi_list_todos. When the user asks what is pending, call "
-        "memodi_list_todos first and lead the answer with its todos; it "
-        "lists only the session workspace unless the user explicitly "
-        "asks for all. "
+        "memodi_list_todos, memodi_resolve_todo. When the user asks what "
+        "is pending, call memodi_list_todos first and lead the answer with "
+        "its todos; it lists only the session workspace unless the user "
+        "explicitly asks for all. When work completed in the session "
+        "satisfies an open todo from memodi_context — or the user says a "
+        "todo is done, obsolete, or no longer needed — close it right away "
+        "with memodi_resolve_todo. "
         "Every project-scoped tool requires path (the caller's cwd) — "
         "an unregistered path returns a not_started error naming the fix."
     ),
@@ -530,7 +534,8 @@ def memodi_list_todos(
     other than the user's own session: that would leak other workspaces.
 
     Each entry carries short_id (usable as observation_id in the todo
-    tools), id, title, type, workspace, project, topic_key, and when set:
+    tools), id, title, type, workspace, project, topic_key, created_at,
+    queued_for (for open todos, e.g. "5d7h59m"), and when set:
     phase ("F-2/4 (Fix)"), plan (a URL or plan_ref), held_by and
     held_until (only while the claim is active), outcome and resolved_at.
     """
@@ -632,18 +637,24 @@ def memodi_workspace_forget(ctx: Context, path: str) -> str:
 def memodi_resolve_todo(
     ctx: Context, path: str, observation_id: str, outcome: str | None = None
 ) -> str:
-    """Close a todo-horizon observation once the pending work is done.
+    """Close a todo-horizon observation once the pending work is done or
+    dismissed as obsolete / no longer needed.
+
+    Call proactively whenever work finished in this session satisfies an
+    open todo loaded by memodi_context, or when the user says an item from
+    the startup digest is done or should be dropped.
 
     The todo stops surfacing in memodi_context and the session-start
     digest; it stays readable with memodi_get_observation and searchable.
     Only observations saved with horizon="todo" can be resolved, and
     resolving releases any claim on it.
 
-    Before resolving, save the results and conclusions as NEW observations
-    with their own horizon (a gotcha is long, a decision medium), writing
-    [[<this todo's topic_key>]] in their content. Then pass outcome: one
-    line saying what happened and where the conclusions live, for example
-    "Rotated; see [[ops/staging-key-rotation]]".
+    When completing work with durable results, save the conclusions as NEW
+    observations with their own horizon (a gotcha is long, a decision
+    medium), writing [[<this todo's topic_key>]] in their content. Then
+    pass outcome: one line saying what happened and where conclusions live
+    (e.g. "Rotated; see [[ops/staging-key-rotation]]" or "Dismissed — no
+    longer needed").
 
     A plan stored on the todo (plan_md) is deleted
     MEMODI_PLAN_GRACE_DAYS after resolving; the response says when
