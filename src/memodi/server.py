@@ -33,6 +33,7 @@ CORE_TOOLS: set[str] = {
     "memodi_list_todos",
 }
 
+
 class _SSEFlushMiddleware:
     def __init__(self, app, mcp_path: str = "/mcp") -> None:
         self.app = app
@@ -215,119 +216,33 @@ def memodi_save(
     affects: list[str] | None = None,
     horizon: str | None = None,
 ) -> str:
-    """Persist an observation to memory.
+    """Persist an observation to memory. Call proactively after decisions,
+    bugfixes, discoveries, config changes, or explicit user preferences.
 
-    type must be one of: decision, discovery, bugfix, pattern,
-    config, preference, architecture, session (an end-of-session
-    summary), incident (a tracked case such as a production bug,
-    open until resolved), or rule (a standing instruction kept for an
-    agent that asks for it, never shown to a session on its own).
-
-    horizon says how long the observation stays in front of the agent —
-    type says what it is, horizon says how long it lives:
-    - long: durable knowledge (conventions, gotchas, how the system works).
-      Always loaded by memodi_context.
-    - medium: a decision on how pieces relate ("for problem X we chose Y").
-      The most recent ones are loaded.
-    - short: the work diary — current status, MR numbers, what another
-      session is doing. Loaded only while recent, then found only by search.
-    - todo: pending work recorded on purpose for later. Loaded until closed
-      with memodi_resolve_todo; memodi_reopen_todo brings it back.
-    - on_demand: kept out of every session. Never loaded by
-      memodi_context, never suggested on a prompt or on another save, and
-      returned by search only when the search passes type="rule". Still
-      readable with memodi_get_observation.
-    Omitted, it follows type: preference/pattern -> long,
-    decision/architecture -> medium, incident -> todo, rule -> on_demand,
-    anything else -> short. A topic_key upsert keeps the stored horizon
-    unless you pass one.
-
-    Call PROACTIVELY after any significant event — don't wait
-    to be asked. path is the caller's cwd — memodi resolves it to a
-    workspace registered via memodi_workspace_start. Use topic_key to
-    update evolving topics (same key = upsert).
-
-    Session attribution is best-effort: the observation attaches to
-    whichever session for this project is currently newest and active.
-    Concurrent active sessions per project are legal (e.g. two Claude Code
-    windows in the same folder, each tagged with its own client_session_id)
-    — a save from one window can attach to the other window's session if
-    that one started more recently. This never affects search, context, or
-    the saved content itself; only the session_id metadata (currently
-    write-only — no query reads it) can point at the wrong window.
-
-    Pass occurred_at (ISO 8601, e.g. '2025-08-12T14:00:00Z') ONLY
-    when importing historical content that happened in the past —
-    e.g. migrating notes from legacy .md files. Ordering by
-    recency uses COALESCE(occurred_at, created_at), so omitting
-    it means "this happened now".
-
-    Pass supersedes=<old-observation-id> when this observation
-    replaces one whose topic_key you don't know — the old one
-    stops surfacing in context/search but stays readable via
-    memodi_get_observation (audit trail). A bad id never fails the
-    save; for a single id, check supersedes_applied plus
-    supersedes_reason and supersedes_error in the response. Reasons
-    are discriminated (invalid_id, self, not_found, already_deleted,
-    already_superseded, failed) so you can tell whether retrying
-    would help — 'self' means a topic_key upsert or duplicate
-    merge already corrected that same row, so do NOT retry.
-
-    supersedes also accepts a list of string ids, to distill several
-    scattered same-theme observations into this one — the audit chain
-    then shows all of them via memodi_get_observation. The list form
-    acks differently: supersedes_applied is true only when every id
-    applied, and when one did not, supersedes_results maps each id
-    string you sent to "applied" or its reason (no supersedes_reason,
-    no supersedes_error). Duplicates are deduped, equivalent spellings
-    of one uuid included. Over 20 ids the whole list is refused —
-    NOTHING is applied, there is no supersedes_results, and
-    supersedes_reason is "too_many", so split the consolidation into
-    several saves. Every element must be a string; a non-string element
-    is rejected at this boundary before anything is saved. The save
-    itself always persists.
-
-    Pass affects=["repo-a", "repo-b"] when the work spans several
-    repos in this workspace: ONE observation that searching from any
-    of those projects will find, instead of a cross-repo contract
-    filed only under whichever repo happened to be the cwd. Use the
-    directory names of the repos you actually touched — do not invent
-    names. Names with no project yet are created and listed back as
-    projects_created, so a typo shows up immediately instead of
-    silently swallowing the memory. On a topic_key upsert, omitting
-    affects keeps the stored list while affects=[] clears it; the same
-    goes for metadata, whose stored keys survive an omitted metadata
-    and are replaced as a whole when one is passed. Over 20
-    names the list is refused with affects_reason "too_many" and the
-    observation still saves. Primary ownership always stays with path
-    — affects widens who can find an observation, it never moves it,
-    and it never makes another project's topic_key upsertable from
-    here.
-
-    The response may carry a `related` list — up to 3 existing
-    observations from anywhere in the workspace very similar to
-    this one (id, title, topic_key, project, similarity, never
-    content); absence means nothing surfaced or the lookup was
-    unavailable. Read an entry with memodi_get_observation before
-    correcting it, and reuse its topic_key only if its project is
-    yours — upsert is project-scoped, so a reused key forks the
-    knowledge instead of correcting it.
-
-    Write [[other-topic-key]] anywhere in content to link this
-    observation to another one in the knowledge graph — no separate
-    tool call needed. Only takes effect when THIS save also has its own
-    topic_key: the link is stored as topic_key -> other-topic-key, so an
-    observation with no topic_key has nothing to attach it to. A key may
-    contain letters, digits, `.`, `_`, `/`, `-` (no spaces or quotes) and
-    up to 128 characters; anything else is silently skipped rather than
-    failing the save. Up to 20 links per save; a link to yourself is
-    dropped. The response may carry a `links` object: `{"created":
-    [...], "invalidated": [...], "skipped_invalid": N}` when something
-    was found or changed, `{"skipped": "no_topic_key"}` /
-    `{"skipped": "invalid_topic_key"}` when [[...]] syntax is present
-    but unusable, or the key absent entirely when there was nothing to
-    report. Use memodi_dependencies or memodi_impact with path to query
-    these edges later.
+    - path: caller's repo root cwd (resolved via memodi_workspace_start).
+      Omit project so the server derives it from path.
+    - type: decision | discovery | bugfix | pattern | config | preference |
+      architecture | session | incident | rule.
+    - horizon: long (durable knowledge, always loaded), medium (recent
+      decisions), short (work diary, loaded while recent), todo (pending work
+      or open incidents until memodi_resolve_todo), on_demand (hidden unless
+      searched with type="rule"). Defaults: preference/pattern -> long,
+      decision/architecture -> medium, incident -> todo, rule -> on_demand,
+      else -> short.
+    - topic_key: stable key for upserts in place. Omitting horizon, affects,
+      or metadata preserves stored values; passing metadata replaces all keys;
+      affects=[] clears affects.
+    - supersedes: old observation id (or list of up to 20 ids) replaced by
+      this save; superseded rows stay readable via memodi_get_observation.
+    - affects: directory names of other repos touched (up to 20) so searches
+      from those repos find this observation; check projects_created for typos.
+    - occurred_at: ISO 8601 timestamp ONLY for historical imports.
+    - Write [[other-topic-key]] in content to auto-link in the knowledge graph
+      when this save also has a topic_key (up to 20 links; query via
+      memodi_dependencies / memodi_impact).
+    - If the response returns `related`, read entries with
+      memodi_get_observation before correcting; reuse a topic_key only within
+      the same project.
     """
     caller = _caller(ctx)
     if isinstance(caller, str):

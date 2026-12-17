@@ -37,6 +37,10 @@ def workspace_root_project(workspace: dict) -> str | None:
     return repository.normalize_name(workspace.get("name")) or None
 
 
+def is_at_workspace_root(workspace: dict, path: str) -> bool:
+    return path.rstrip("/") == workspace.get("matched_path")
+
+
 def is_coordinator(project: dict | None) -> bool:
     return bool(project and (project.get("metadata") or {}).get("coordinator"))
 

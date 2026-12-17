@@ -1,10 +1,4 @@
 #!/bin/sh
-# Memodi — Antigravity PreInvocation hook (keyword prompt search)
-#
-# Fires once per user message (gated on invocationNum == 0). Runs a keyword
-# (tsvector) search across the workspace via /hooks/prompt-search and injects
-# compact pointers to prior related observations (never content). Never blocks
-# the turn: any failure emits {} and exits 0.
 
 MEMODI_URL="${MEMODI_URL:-https://memodi.valdoh.com}"
 
@@ -31,7 +25,10 @@ if not cwd:
     wps = data.get('workspacePaths') or []
     if isinstance(wps, list) and wps and isinstance(wps[0], str):
         cwd = wps[0]
-print(json.dumps({'cwd': cwd, 'query': prompt[:2000]}))
+conv = data.get('conversationId') or ''
+if not isinstance(conv, str):
+    conv = ''
+print(json.dumps({'cwd': cwd, 'query': prompt[:2000], 'session_id': conv}))
 " 2>/dev/null)
 
 if [ -z "$PARSED" ]; then
@@ -40,6 +37,7 @@ if [ -z "$PARSED" ]; then
 fi
 
 RAW_CWD=$(printf '%s' "$PARSED" | python3 -c "import json,sys; print(json.load(sys.stdin).get('cwd',''))" 2>/dev/null)
+SESSION_ID=$(printf '%s' "$PARSED" | python3 -c "import json,sys; print(json.load(sys.stdin).get('session_id',''))" 2>/dev/null)
 RAW_CWD="${RAW_CWD:-$PWD}"
 CWD=$(python3 -I "$(dirname "$0")/resolve_path.py" "$RAW_CWD" 2>/dev/null)
 CWD="${CWD:-$RAW_CWD}"
@@ -63,8 +61,9 @@ RESPONSE=$(curl -s --max-time 5 -X POST $AUTH_HEADERS \
   -d "$PAYLOAD" \
   "${MEMODI_URL}/hooks/prompt-search" 2>/dev/null)
 
-printf '%s' "$RESPONSE" | python3 -c "
-import json, sys
+printf '%s' "$RESPONSE" | SESSION_ID="$SESSION_ID" python3 -c "
+import hashlib, json, os, sys, tempfile
+
 try:
     rows = json.load(sys.stdin)
 except Exception:
@@ -74,6 +73,31 @@ except Exception:
 if not isinstance(rows, list) or not rows:
     print('{}')
     sys.exit(0)
+
+session_id = os.environ.get('SESSION_ID', '').strip()
+seen = set()
+seen_path = None
+if session_id:
+    digest = hashlib.sha256(session_id.encode('utf-8')).hexdigest()[:16]
+    seen_path = os.path.join(tempfile.gettempdir(), f'memodi-seen-{digest}.json')
+    try:
+        with open(seen_path, 'r', encoding='utf-8') as f:
+            loaded = json.load(f)
+        if isinstance(loaded, list):
+            seen = {str(x) for x in loaded}
+    except Exception:
+        seen = set()
+    rows = [row for row in rows if str(row.get('id') or '') not in seen]
+    if not rows:
+        print('{}')
+        sys.exit(0)
+    updated = sorted(seen | {str(row.get('id') or '') for row in rows if row.get('id')})
+    try:
+        fd = os.open(seen_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(updated, f)
+    except Exception:
+        pass
 
 lines = [
     '## Related memory (memodi — keyword match)',
