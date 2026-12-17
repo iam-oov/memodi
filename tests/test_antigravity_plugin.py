@@ -304,6 +304,127 @@ def test_prompt_search_hook_gates_on_invocation_zero_and_injects_matches(
         assert not any(r["path"] == "/mcp" for r in server.requests)
 
 
+def test_prompt_search_hook_dedupes_seen_observations_within_conversation(
+    tmp_path: Path,
+) -> None:
+    # Full-session dedupe: once an observation id is injected in a conversation,
+    # subsequent turns with the same conversationId skip it and inject only new ids.
+    obs_1 = {
+        "id": "obs-1",
+        "type": "decision",
+        "title": "First note",
+        "topic_key": "arch/one",
+        "project": "memodi",
+    }
+    obs_2 = {
+        "id": "obs-2",
+        "type": "discovery",
+        "title": "Second note",
+        "project": "memodi",
+    }
+    obs_3 = {
+        "id": "obs-3",
+        "type": "bugfix",
+        "title": "Third note",
+        "project": "memodi",
+    }
+
+    env = {
+        **os.environ,
+        "TMPDIR": str(tmp_path),
+        "MEMODI_API_KEY": "mmd_test_key_1234567890",
+        "MEMODI_MACHINE": "test-host",
+    }
+
+    with _MockMemodiServer({"/hooks/prompt-search": (200, [obs_1, obs_2])}) as server:
+        turn1 = subprocess.run(
+            ["sh", str(PROMPT_SEARCH_HOOK)],
+            input=json.dumps(
+                {
+                    "invocationNum": 0,
+                    "conversationId": "conv-dedupe-1",
+                    "lastUserInput": "first turn",
+                    "cwd": str(tmp_path),
+                }
+            ),
+            text=True,
+            capture_output=True,
+            env={**env, "MEMODI_URL": server.url},
+            check=False,
+        )
+        assert turn1.returncode == 0
+        msg1 = json.loads(turn1.stdout)["injectSteps"][0]["systemMessage"][
+            "systemMessage"
+        ]
+        assert "First note" in msg1
+        assert "Second note" in msg1
+
+        # Repeating the same rows in the same conversation injects nothing.
+        turn2 = subprocess.run(
+            ["sh", str(PROMPT_SEARCH_HOOK)],
+            input=json.dumps(
+                {
+                    "invocationNum": 0,
+                    "conversationId": "conv-dedupe-1",
+                    "lastUserInput": "second turn",
+                    "cwd": str(tmp_path),
+                }
+            ),
+            text=True,
+            capture_output=True,
+            env={**env, "MEMODI_URL": server.url},
+            check=False,
+        )
+        assert turn2.returncode == 0
+        assert json.loads(turn2.stdout) == {}
+
+        # A different conversation still receives obs_1 and obs_2.
+        other_conv = subprocess.run(
+            ["sh", str(PROMPT_SEARCH_HOOK)],
+            input=json.dumps(
+                {
+                    "invocationNum": 0,
+                    "conversationId": "conv-dedupe-2",
+                    "lastUserInput": "fresh session",
+                    "cwd": str(tmp_path),
+                }
+            ),
+            text=True,
+            capture_output=True,
+            env={**env, "MEMODI_URL": server.url},
+            check=False,
+        )
+        assert other_conv.returncode == 0
+        other_msg = json.loads(other_conv.stdout)["injectSteps"][0]["systemMessage"][
+            "systemMessage"
+        ]
+        assert "First note" in other_msg
+
+    # When a later turn returns one seen row and one new row, only the new row prints.
+    with _MockMemodiServer({"/hooks/prompt-search": (200, [obs_1, obs_3])}) as server:
+        turn3 = subprocess.run(
+            ["sh", str(PROMPT_SEARCH_HOOK)],
+            input=json.dumps(
+                {
+                    "invocationNum": 0,
+                    "conversationId": "conv-dedupe-1",
+                    "lastUserInput": "third turn",
+                    "cwd": str(tmp_path),
+                }
+            ),
+            text=True,
+            capture_output=True,
+            env={**env, "MEMODI_URL": server.url},
+            check=False,
+        )
+        assert turn3.returncode == 0
+        msg3 = json.loads(turn3.stdout)["injectSteps"][0]["systemMessage"][
+            "systemMessage"
+        ]
+        assert "First note" not in msg3
+        assert "Third note" in msg3
+
+
 def test_print_digest_script_prints_plain_text_and_is_silent_on_empty(
     tmp_path: Path,
 ) -> None:

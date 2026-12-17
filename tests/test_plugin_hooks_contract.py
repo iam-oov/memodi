@@ -508,6 +508,75 @@ def test_prompt_search_hook_exits_0_silently_when_prompt_is_absent(hook_server):
     assert hook_server.posts == []
 
 
+def test_prompt_search_hook_dedupes_seen_observations_by_session_id(tmp_path):
+    obs_1 = {
+        "id": "cc-obs-1",
+        "type": "decision",
+        "title": "Use JWT",
+        "project": "memodi",
+        "rank": 0.5,
+    }
+    obs_2 = {
+        "id": "cc-obs-2",
+        "type": "bugfix",
+        "title": "Fix SSE flush",
+        "project": "memodi",
+        "rank": 0.4,
+    }
+    extra_env = {"TMPDIR": str(tmp_path)}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        responses: ClassVar[list[bytes]] = []
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            body = self.responses.pop(0)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    handler = type(
+        "_DedupeHandler",
+        (_Handler,),
+        {
+            "responses": [
+                json.dumps([obs_1]).encode(),
+                json.dumps([obs_1]).encode(),
+                json.dumps([obs_1, obs_2]).encode(),
+            ]
+        },
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        payload = {"cwd": "/tmp/x", "prompt": "auth jwt", "session_id": "cc-sess-1"}
+
+        out1 = _run_hook(PROMPT_SEARCH_HOOK, payload, url, extra_env=extra_env)
+        assert "Use JWT" in out1
+
+        # Second turn with the same observation id stays silent.
+        out2 = _run_hook(PROMPT_SEARCH_HOOK, payload, url, extra_env=extra_env)
+        assert out2 == ""
+
+        # Third turn with one seen and one unseen row prints only the unseen row.
+        out3 = _run_hook(PROMPT_SEARCH_HOOK, payload, url, extra_env=extra_env)
+        assert "Use JWT" not in out3
+        assert "Fix SSE flush" in out3
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 # --- Loopback login hand-off ---
 
 

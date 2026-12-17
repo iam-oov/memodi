@@ -8,10 +8,12 @@ from memodi.database import graph_repository, repository
 from memodi.database.connection import ensure_schema, rollback
 from memodi.tools.errors import handle_errors
 from memodi.tools.scope import (
+    is_at_workspace_root,
     require_workspace,
     resolve_project,
     scoped_project_names,
     scoped_session_ids,
+    workspace_root_project,
 )
 from memodi.tools.serialization import (
     serialize_clusters,
@@ -479,18 +481,28 @@ def search(
 
 @handle_errors
 def search_for_prompt(
-    path: str, user_id: str, machine: str, query: str, limit: int = 5
+    path: str,
+    user_id: str,
+    machine: str,
+    query: str,
+    limit: int = repository.PROMPT_SEARCH_LIMIT,
 ) -> str:
     _ensure()
     query = query.strip()
     if not query:
         return json.dumps([])
     workspace = require_workspace(user_id, machine, path)
+    root_project = (
+        workspace_root_project(workspace)
+        if is_at_workspace_root(workspace, path)
+        else None
+    )
     results = repository.search_observations_by_workspace(
         workspace["id"],
         query,
         limit,
         short_days=settings.short_horizon_days,
+        root_project=root_project,
         **scoped_project_names(workspace, path),
     )
     return json.dumps(serialize_prompt_search(results), default=str)

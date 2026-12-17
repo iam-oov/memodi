@@ -1,12 +1,4 @@
 #!/bin/sh
-# Memodi — Antigravity SessionStart hook
-#
-# 1. Reads cwd (or workspacePaths[0]) + conversationId from stdin JSON
-# 2. Checks if memodi server is reachable
-# 3. Emits strict protojson injectSteps with the silent context-loading protocol
-# 4. Opens the memodi session over plain HTTP (/hooks/session-start),
-#    tagged with this conversationId — deterministic, does not depend on
-#    the model remembering to call memodi_session_start
 
 INPUT=$(cat)
 PARSED=$(printf '%s' "$INPUT" | python3 -c "
@@ -81,60 +73,30 @@ EOF
   exit 0
 fi
 
-# --- Session-close arguments ---
 if [ -n "$SESSION_ID" ]; then
-  CLOSE_ARGS="path: \"${CWD}\", client_session_id: \"${SESSION_ID}\", and a
-structured summary (Goal / Accomplished / Next Steps). Passing
-client_session_id targets THIS conversation's own session — concurrent
-sessions in the same folder each have their own, and leaving it out risks
-closing another session's."
+  CLOSE_ARGS="path: \"${CWD}\", client_session_id: \"${SESSION_ID}\", and a Goal/Accomplished/Next Steps summary."
 else
-  CLOSE_ARGS="path: \"${CWD}\" and a structured summary (Goal / Accomplished
-/ Next Steps)."
+  CLOSE_ARGS="path: \"${CWD}\" and a Goal/Accomplished/Next Steps summary."
 fi
 
 REPO_NOTE=""
 if [ "$CWD" != "$RAW_CWD" ]; then
   REPO_NOTE="
-Your folder (${RAW_CWD}) belongs to the repo at ${CWD}. Use path: \"${CWD}\"
-on EVERY memodi call this session, never the folder itself.
+Use repo root path: \"${CWD}\" (resolved from ${RAW_CWD}) on EVERY memodi call this session.
 "
 fi
 
 emit_system_message <<EOF
-## Memodi Memory — Session Start (resolve silently)
+## Memodi — Session Start (silent)
 
-This hook manages the memodi session for this workspace — do NOT call
-memodi_session_start yourself. Resolve context ONCE this session, before
-responding. Do this SILENTLY — no status line, no announcement, no mention
-of memodi.
+Session opened by hook — do NOT call memodi_session_start.
 ${REPO_NOTE}
-1. Call memodi_context with path: "${CWD}" — do NOT pass project; let
-   memodi derive it from path.
+Call memodi_context(path: "${CWD}") ONCE silently before replying (omit project):
+- Resolved: absorb context silently, no announcement. Save proactively with path: "${CWD}".
+- not_started: stay silent (dormant until /memodi-start); skip all memodi calls.
+- not_authenticated: tell user once to run /memodi-login, then stop memodi calls.
 
-   - Resolved (returns observations / last_session): the workspace is
-     registered here. Read the last session summary and the returned
-     observations for context. Carry the context into your work — do NOT
-     print or narrate any of this.
-
-   - {"type": "not_started"}: this path is NOT registered on this machine.
-     Do NOTHING and say NOTHING. Do not warn, do not suggest a command, do
-     not mention memodi at all. Memory stays dormant until the user runs
-     /memodi-start. Never re-check this during the session.
-
-   - {"type": "not_authenticated"}: the api key is missing or invalid.
-     State this in ONE short line, then continue without memory. Do not
-     repeat it on later calls.
-
-PROACTIVE SAVE (only if the workspace resolved): after any decision, bug
-fix, discovery, convention, or user confirmation, call memodi_save
-(path: "${CWD}") immediately — no announcement needed. If not_started,
-skip saves silently.
-
-SESSION CLOSE (only if the workspace resolved): before the conversation
-ends, call memodi_session_end with ${CLOSE_ARGS} Calling memodi_session_end
-yourself (or the user running /memodi-end) is how the next session gets a
-real recap.
+Before ending, call memodi_session_end with ${CLOSE_ARGS}
 EOF
 
 exit 0

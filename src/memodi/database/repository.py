@@ -1,5 +1,7 @@
 import hashlib
 import json
+import re
+import unicodedata
 from datetime import UTC, datetime
 
 from psycopg.errors import CheckViolation, InvalidTextRepresentation, UniqueViolation
@@ -164,8 +166,7 @@ def _project_scope(
     inherited = _id_list(inherited_ids)
     if inherited:
         clauses.append(
-            f"({col}project_id = ANY(%s::uuid[])"
-            f" AND NOT ({col}metadata ? 'affects'))"
+            f"({col}project_id = ANY(%s::uuid[]) AND NOT ({col}metadata ? 'affects'))"
         )
         params.append(inherited)
     return "AND (" + " OR ".join(clauses) + ")", params
@@ -190,9 +191,7 @@ def _project_name_scope(
         clauses.append("o.metadata->'affects' ? %s")
         params.append(affects_name)
     if inherited_names:
-        clauses.append(
-            "(p.name = ANY(%s::text[]) AND NOT (o.metadata ? 'affects'))"
-        )
+        clauses.append("(p.name = ANY(%s::text[]) AND NOT (o.metadata ? 'affects'))")
         params.append(inherited_names)
     return "AND (" + " OR ".join(clauses) + ")", params
 
@@ -335,8 +334,7 @@ def workspace_start(user_id: str, machine: str, path: str, workspace_name: str) 
             return get_or_create_workspace(workspace_name, owner_user_id=user_id)
         conn.rollback()
         raise ValueError(
-            f"Path already registered to workspace "
-            f"'{existing_path['workspace_name']}'"
+            f"Path already registered to workspace '{existing_path['workspace_name']}'"
         )
 
     workspace = get_or_create_workspace(workspace_name, owner_user_id=user_id)
@@ -970,6 +968,15 @@ def search_observations_global(
     return [dict(r) for r in rows]
 
 
+_PROMPT_TOKEN_RE = re.compile(r"[a-z0-9áéíóúüñ]+", re.IGNORECASE)
+_PROMPT_IDENTIFIER_RE = re.compile(r"[a-z0-9][a-z0-9_-]*", re.IGNORECASE)
+
+PROMPT_MAX_TERMS = 25
+PROMPT_SEARCH_LIMIT = 3
+PROMPT_MIN_RANK = 0.01
+PROMPT_SINGLE_TITLE_MIN_RANK = 0.02
+PROMPT_CROSS_PROJECT_MIN_RANK = 0.02
+
 PROMPT_STOPWORDS: frozenset[str] = frozenset(
     {
         "the",
@@ -982,26 +989,47 @@ PROMPT_STOPWORDS: frozenset[str] = frozenset(
         "this",
         "from",
         "have",
+        "has",
+        "had",
+        "having",
         "your",
+        "yours",
         "our",
+        "ours",
         "but",
         "not",
         "all",
         "can",
+        "cant",
+        "could",
+        "would",
+        "should",
+        "will",
+        "wont",
+        "shall",
+        "may",
+        "might",
+        "must",
         "how",
         "when",
         "where",
         "why",
         "who",
+        "whom",
+        "whose",
         "which",
         "there",
         "here",
         "than",
+        "then",
         "them",
         "they",
+        "their",
+        "theirs",
         "these",
         "those",
         "some",
+        "any",
         "more",
         "most",
         "very",
@@ -1012,6 +1040,143 @@ PROMPT_STOPWORDS: frozenset[str] = frozenset(
         "such",
         "both",
         "each",
+        "few",
+        "many",
+        "much",
+        "other",
+        "another",
+        "into",
+        "onto",
+        "over",
+        "under",
+        "after",
+        "before",
+        "between",
+        "through",
+        "during",
+        "without",
+        "within",
+        "above",
+        "below",
+        "until",
+        "while",
+        "since",
+        "because",
+        "although",
+        "though",
+        "unless",
+        "whether",
+        "are",
+        "was",
+        "were",
+        "been",
+        "being",
+        "does",
+        "did",
+        "doing",
+        "done",
+        "you",
+        "she",
+        "her",
+        "hers",
+        "him",
+        "his",
+        "its",
+        "out",
+        "off",
+        "too",
+        "now",
+        "new",
+        "old",
+        "one",
+        "two",
+        "way",
+        "day",
+        "get",
+        "got",
+        "getting",
+        "let",
+        "lets",
+        "see",
+        "saw",
+        "seen",
+        "put",
+        "say",
+        "said",
+        "use",
+        "used",
+        "using",
+        "make",
+        "made",
+        "making",
+        "want",
+        "wanted",
+        "need",
+        "needed",
+        "like",
+        "think",
+        "know",
+        "look",
+        "take",
+        "give",
+        "find",
+        "keep",
+        "help",
+        "try",
+        "work",
+        "well",
+        "good",
+        "right",
+        "still",
+        "even",
+        "really",
+        "actually",
+        "please",
+        "thanks",
+        "thank",
+        "yes",
+        "yeah",
+        "yep",
+        "nope",
+        "okay",
+        "sure",
+        "thing",
+        "things",
+        "something",
+        "anything",
+        "nothing",
+        "everything",
+        "someone",
+        "everyone",
+        "always",
+        "never",
+        "already",
+        "again",
+        "back",
+        "ever",
+        "dont",
+        "doesnt",
+        "didnt",
+        "isnt",
+        "arent",
+        "wasnt",
+        "werent",
+        "havent",
+        "hasnt",
+        "hadnt",
+        "wouldnt",
+        "couldnt",
+        "shouldnt",
+        "thats",
+        "theres",
+        "heres",
+        "whats",
+        "youre",
+        "theyre",
+        "ive",
+        "youve",
+        "weve",
+        "theyve",
         "que",
         "para",
         "con",
@@ -1020,17 +1185,24 @@ PROMPT_STOPWORDS: frozenset[str] = frozenset(
         "del",
         "sobre",
         "como",
-        "cómo",
-        "qué",
-        "más",
         "mas",
         "por",
         "esto",
         "esta",
-        "está",
+        "estan",
+        "estas",
+        "este",
+        "estos",
+        "estoy",
+        "estaba",
+        "estuvo",
+        "estuviera",
+        "esten",
         "esa",
         "ese",
         "eso",
+        "esos",
+        "esas",
         "otro",
         "otra",
         "otros",
@@ -1041,6 +1213,10 @@ PROMPT_STOPWORDS: frozenset[str] = frozenset(
         "unas",
         "les",
         "sus",
+        "mis",
+        "tus",
+        "nos",
+        "vos",
         "muy",
         "todo",
         "toda",
@@ -1048,65 +1224,392 @@ PROMPT_STOPWORDS: frozenset[str] = frozenset(
         "todas",
         "hay",
         "fue",
+        "fueron",
         "ser",
         "son",
+        "soy",
+        "somos",
+        "era",
+        "eran",
+        "sea",
+        "sean",
+        "seria",
+        "serian",
+        "habia",
+        "habian",
+        "haya",
+        "hemos",
+        "han",
         "desde",
         "hasta",
         "entre",
         "sin",
         "porque",
         "pero",
+        "sino",
+        "pues",
+        "aunque",
+        "mientras",
+        "segun",
+        "hacia",
+        "contra",
+        "bajo",
+        "tras",
+        "durante",
+        "mediante",
         "cual",
         "cuales",
         "quien",
         "quienes",
         "cuando",
         "donde",
+        "aqui",
+        "alli",
+        "alla",
+        "aca",
+        "asi",
+        "ahora",
+        "luego",
+        "despues",
+        "antes",
+        "siempre",
+        "nunca",
+        "todavia",
+        "aun",
+        "tambien",
+        "tampoco",
+        "solo",
+        "solamente",
+        "ademas",
+        "entonces",
+        "quizas",
+        "quiza",
+        "tal",
+        "vez",
+        "veces",
+        "cada",
+        "algo",
+        "nada",
+        "alguien",
+        "nadie",
+        "algun",
+        "alguno",
+        "alguna",
+        "algunos",
+        "algunas",
+        "ningun",
+        "ninguno",
+        "ninguna",
+        "mucho",
+        "mucha",
+        "muchos",
+        "muchas",
+        "poco",
+        "poca",
+        "pocos",
+        "pocas",
+        "bien",
+        "mal",
+        "mejor",
+        "peor",
+        "mayor",
+        "menor",
+        "nuevo",
+        "nueva",
+        "nuevos",
+        "nuevas",
+        "mismo",
+        "misma",
+        "mismos",
+        "mismas",
+        "tanto",
+        "tanta",
+        "tantos",
+        "tantas",
+        "casi",
+        "cualquier",
+        "cualquiera",
+        "ellos",
+        "ellas",
+        "nosotros",
+        "nosotras",
+        "usted",
+        "ustedes",
+        "conmigo",
+        "contigo",
+        "quiero",
+        "quieres",
+        "quiere",
+        "queremos",
+        "quieren",
+        "quisiera",
+        "puedo",
+        "puedes",
+        "puede",
+        "podemos",
+        "pueden",
+        "podria",
+        "podrias",
+        "podriamos",
+        "pude",
+        "pudo",
+        "tengo",
+        "tienes",
+        "tiene",
+        "tenemos",
+        "tienen",
+        "tenia",
+        "tuve",
+        "tuvo",
+        "debo",
+        "debes",
+        "debe",
+        "debemos",
+        "deben",
+        "deberia",
+        "necesito",
+        "necesitas",
+        "necesita",
+        "necesitamos",
+        "hacer",
+        "hago",
+        "haces",
+        "hace",
+        "hacemos",
+        "hacen",
+        "hice",
+        "hizo",
+        "hecho",
+        "haz",
+        "hazme",
+        "ver",
+        "veo",
+        "ves",
+        "vemos",
+        "ven",
+        "visto",
+        "mira",
+        "mirar",
+        "creo",
+        "crees",
+        "cree",
+        "parece",
+        "poner",
+        "pongo",
+        "pones",
+        "pone",
+        "pon",
+        "ponme",
+        "puesto",
+        "cambiar",
+        "cambia",
+        "cambio",
+        "cambios",
+        "cambiamos",
+        "mejorar",
+        "mejora",
+        "mejoras",
+        "dejar",
+        "deja",
+        "dejo",
+        "usar",
+        "usa",
+        "uso",
+        "usamos",
+        "usando",
+        "quedar",
+        "queda",
+        "quedo",
+        "quedaron",
+        "llegar",
+        "llega",
+        "llego",
+        "llegaron",
+        "pasar",
+        "pasa",
+        "paso",
+        "dar",
+        "dame",
+        "dime",
+        "decir",
+        "digo",
+        "dice",
+        "dijo",
+        "sabes",
+        "saber",
+        "sabe",
+        "vamos",
+        "voy",
+        "vas",
+        "van",
+        "iba",
+        "ir",
+        "viene",
+        "venir",
+        "fijate",
+        "revisa",
+        "revisar",
+        "revisemos",
+        "ayuda",
+        "ayudame",
+        "ayudar",
+        "favor",
+        "gracias",
+        "hola",
+        "bueno",
+        "buena",
+        "dale",
+        "listo",
+        "claro",
+        "vale",
+        "oye",
+        "cosa",
+        "cosas",
+        "parte",
+        "partes",
+        "forma",
+        "manera",
+        "tipo",
+        "ejemplo",
+        "caso",
+        "casos",
+        "tema",
+        "temas",
+        "hora",
+        "dia",
+        "dias",
+        "hoy",
+        "ayer",
+        "manana",
     }
 )
+
+
+def _strip_accents(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def extract_prompt_terms(query: str) -> list[str]:
+    terms: list[str] = []
+    seen: set[str] = set()
+    for raw in _PROMPT_TOKEN_RE.findall(query.lower()):
+        if len(raw) < 3:
+            continue
+        folded = _strip_accents(raw)
+        if folded in PROMPT_STOPWORDS or raw in seen:
+            continue
+        seen.add(raw)
+        terms.append(raw)
+        if len(terms) >= PROMPT_MAX_TERMS:
+            break
+    return terms
+
+
+def _extract_mentioned_projects(query: str) -> list[str]:
+    return list(dict.fromkeys(_PROMPT_IDENTIFIER_RE.findall(query.lower())))
 
 
 def search_observations_by_workspace(
     workspace_id: str,
     query: str,
-    limit: int = 5,
+    limit: int = PROMPT_SEARCH_LIMIT,
     project_names: list[str] | None = None,
     affects_name: str | None = None,
     inherited_names: list[str] | None = None,
     short_days: int | None = None,
+    root_project: str | None = None,
 ) -> list[dict]:
+    terms = extract_prompt_terms(query)
+    if not terms:
+        return []
     conn = get_connection()
     scope, scope_params = _project_name_scope(
         project_names, affects_name, inherited_names
     )
     live, live_params = _live_horizon_filter(short_days)
+    tsq = " | ".join(terms)
+    term_count = len(terms)
+    mentioned_projects = _extract_mentioned_projects(query) if root_project else []
+
+    if root_project:
+        focus_expr = "(p.name = %s OR p.name = ANY(%s::text[]))"
+        focus_params: list = [root_project, mentioned_projects]
+    else:
+        focus_expr = "TRUE"
+        focus_params = []
+
     rows = conn.execute(
         f"""
-        WITH q AS (
-            SELECT string_agg(lexeme, ' | ') AS tsq
-            FROM unnest(tsvector_to_array(to_tsvector('simple', %s))) AS lexeme
-            WHERE char_length(lexeme) >= 3 AND lexeme <> ALL(%s)
+        WITH ranked AS (
+            SELECT
+                o.*,
+                p.name AS project,
+                {focus_expr} AS in_focus,
+                ts_rank(
+                    ARRAY[0.05, 0.15, 0.5, 1.0],
+                    o.search_vector,
+                    to_tsquery('simple', %s),
+                    1
+                ) AS rank,
+                m.matched_terms,
+                m.title_hits
+            FROM observations o
+            JOIN projects p ON p.id = o.project_id
+            CROSS JOIN LATERAL (
+                SELECT
+                    COUNT(*) FILTER (
+                        WHERE o.search_vector @@ to_tsquery('simple', t.term)
+                    ) AS matched_terms,
+                    COUNT(*) FILTER (
+                        WHERE o.search_vector @@ to_tsquery('simple', t.term || ':AB')
+                    ) AS title_hits
+                FROM unnest(%s::text[]) AS t(term)
+            ) m
+            WHERE p.workspace_id = %s
+              AND o.deleted_at IS NULL
+              AND o.superseded_by IS NULL
+              AND o.search_vector @@ to_tsquery('simple', %s)
+              {_on_demand_filter(alias="o")}
+              {scope}
+              {live}
         )
-        SELECT o.*, p.name AS project,
-               ts_rank(o.search_vector, to_tsquery('simple', q.tsq)) AS rank
-        FROM observations o
-        JOIN projects p ON p.id = o.project_id
-        CROSS JOIN q
-        WHERE q.tsq IS NOT NULL AND q.tsq <> ''
-          AND p.workspace_id = %s
-          AND o.deleted_at IS NULL AND o.superseded_by IS NULL
-          AND o.search_vector @@ to_tsquery('simple', q.tsq)
-          {_on_demand_filter(alias="o")}
-          {scope}
-          {live}
-        ORDER BY rank DESC LIMIT %s
+        SELECT *
+        FROM ranked
+        WHERE (
+            in_focus AND (
+                (%s <= 2 AND rank >= %s)
+                OR (
+                    %s >= 3
+                    AND (
+                        (matched_terms >= 2 AND rank >= %s)
+                        OR (title_hits >= 1 AND rank >= %s)
+                    )
+                )
+            )
+        ) OR (
+            NOT in_focus
+            AND matched_terms >= 2
+            AND (title_hits >= 1 OR matched_terms >= 3)
+            AND rank >= %s
+        )
+        ORDER BY (CASE WHEN in_focus THEN rank * 1.25 ELSE rank END) DESC
+        LIMIT %s
         """,
         [
-            query,
-            list(PROMPT_STOPWORDS),
+            *focus_params,
+            tsq,
+            terms,
             workspace_id,
+            tsq,
             *scope_params,
             *live_params,
+            term_count,
+            PROMPT_MIN_RANK,
+            term_count,
+            PROMPT_MIN_RANK,
+            PROMPT_SINGLE_TITLE_MIN_RANK,
+            PROMPT_CROSS_PROJECT_MIN_RANK,
             limit,
         ],
     ).fetchall()
@@ -1992,34 +2495,22 @@ def find_consolidation_clusters(
     """
     conn = get_connection()
 
-    theme_cte = ""
-    theme_join = ""
     theme_filter = ""
-    params: list = []
+    params: list = [workspace_id, min_age_days]
     if theme:
-        theme_cte = """
-        theme_q AS (
-            SELECT string_agg(lexeme, ' | ') AS tsq
-            FROM unnest(tsvector_to_array(to_tsvector('simple', %s))) AS lexeme
-            WHERE char_length(lexeme) >= 3 AND lexeme <> ALL(%s)
-        ),
-        """
-        theme_join = "CROSS JOIN theme_q"
-        theme_filter = """
-              AND theme_q.tsq IS NOT NULL AND theme_q.tsq <> ''
-              AND o.search_vector @@ to_tsquery('simple', theme_q.tsq)
-        """
-        params.extend([theme, list(PROMPT_STOPWORDS)])
+        theme_terms = extract_prompt_terms(theme)
+        if not theme_terms:
+            return []
+        theme_filter = "AND o.search_vector @@ to_tsquery('simple', %s)"
+        params.append(" | ".join(theme_terms))
 
-    params.extend([workspace_id, min_age_days])
     params.extend([CLUSTER_CANDIDATES, 1 - similarity_threshold])
 
     query = f"""
-        WITH {theme_cte}eligible AS (
+        WITH eligible AS (
             SELECT o.id
             FROM observations o
             JOIN projects p ON p.id = o.project_id
-            {theme_join}
             WHERE p.workspace_id = %s
               AND o.deleted_at IS NULL
               AND o.superseded_by IS NULL

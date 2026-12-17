@@ -528,3 +528,196 @@ def test_search_for_prompt_empty_query_returns_empty_list_without_db(
     )
 
     assert result == []
+
+
+def test_extract_prompt_terms_filters_spanish_and_english_stopwords_and_punctuation():
+    # Conversational ES/EN fillers (with and without accents) and punctuation
+    # must not produce query lexemes or break PostgreSQL to_tsquery.
+    terms = repository.extract_prompt_terms(
+        "Quiero cambiar cómo quedó el color rojo, también llegó v0.37.1 https://example.com!"
+    )
+    assert "quiero" not in terms
+    assert "cambiar" not in terms
+    assert "cómo" not in terms
+    assert "quedó" not in terms
+    assert "también" not in terms
+    assert "llegó" not in terms
+    assert "color" in terms
+    assert "rojo" in terms
+
+
+def test_search_for_prompt_defaults_to_limit_three(registered_workspace, project_name):
+    common = dict(
+        path=_path(registered_workspace, project_name),
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+    )
+    for i in range(5):
+        save(
+            **common,
+            title=f"Albatross caching strategy {i}",
+            content="Albatross caching invalidation notes",
+            type="architecture",
+        )
+
+    rows = json.loads(
+        search_for_prompt(
+            **common,
+            query="albatross caching strategy",
+        )
+    )
+    assert len(rows) == 3
+
+
+def test_weighted_search_vector_ranks_title_and_topic_key_above_body(
+    registered_workspace, project_name
+):
+    common = dict(
+        path=_path(registered_workspace, project_name),
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+    )
+    save(
+        **common,
+        title="Unrelated hardware checklist",
+        content=(
+            "Long setup checklist for cables mounts lenses brackets power supply "
+            "adapters ventilation and a passing mention of narwhal somewhere inside"
+        ),
+        type="discovery",
+    )
+    save(
+        **common,
+        title="Narwhal deployment guide",
+        content="Step by step deployment guide",
+        type="architecture",
+        topic_key="infra/narwhal-deploy",
+    )
+
+    rows = repository.search_observations_by_workspace(
+        registered_workspace["workspace"]["id"], "narwhal"
+    )
+    assert rows[0]["title"] == "Narwhal deployment guide"
+
+
+def test_topic_key_segments_are_searchable_by_prompt(
+    registered_workspace, project_name
+):
+    common = dict(
+        path=_path(registered_workspace, project_name),
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+    )
+    save(
+        **common,
+        title="Deployment summary",
+        content="Notes about the home server service",
+        type="config",
+        topic_key="ops/cloudflare-tunnel",
+    )
+
+    rows = json.loads(search_for_prompt(**common, query="cloudflare tunnel"))
+    assert any(r["title"] == "Deployment summary" for r in rows)
+
+
+def test_single_body_word_noise_in_conversational_prompt_returns_empty(
+    registered_workspace, project_name
+):
+    # Regression for real-world statusline prompt triggering unrelated body hits
+    # on common Spanish words like "color" or "reglas".
+    common = dict(
+        path=_path(registered_workspace, project_name),
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+    )
+    save(
+        **common,
+        title="Proyector calibracion hdmi",
+        content=(
+            "Configuracion inicial del proyector en techo distancia de lente brillo "
+            "contraste y ajuste de color para pelicula nocturna"
+        ),
+        type="config",
+    )
+
+    rows = json.loads(
+        search_for_prompt(
+            **common,
+            query=(
+                "quiero cambiar el color rojo de las reglas "
+                "del statusline en pantalla"
+            ),
+        )
+    )
+    assert rows == []
+
+
+def test_workspace_root_rejects_weak_cross_project_noise_but_keeps_strong_hits(
+    registered_workspace,
+):
+    # Option A at workspace root: child projects need >= 2 matching terms plus
+    # title/topic_key match (or explicit project mention) so unrelated repos do
+    # not leak on single common words.
+    noise_proj = f"proyector_{uuid.uuid4().hex[:6]}"
+    target_proj = f"memodi_{uuid.uuid4().hex[:6]}"
+
+    save(
+        path=f"{registered_workspace['root']}/{noise_proj}",
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+        title="Color calibration profile",
+        content="Adjust projector color brightness and HDMI lens settings",
+        type="config",
+    )
+    save(
+        path=f"{registered_workspace['root']}/{target_proj}",
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+        title="Fixed 15s Cloudflare SSE hang",
+        content="Flush immediate SSE comment so Cloudflare Tunnel does not buffer",
+        type="bugfix",
+        topic_key="bugfix/cloudflare-sse-hang",
+    )
+
+    noise_rows = json.loads(
+        search_for_prompt(
+            path=registered_workspace["root"],
+            user_id=registered_workspace["user_id"],
+            machine=registered_workspace["machine"],
+            query="cambia el color rojo de la barra del statusline en pantalla",
+        )
+    )
+    assert noise_rows == []
+
+    strong_rows = json.loads(
+        search_for_prompt(
+            path=registered_workspace["root"],
+            user_id=registered_workspace["user_id"],
+            machine=registered_workspace["machine"],
+            query="revisa el bug del cloudflare sse hang en produccion",
+        )
+    )
+    assert any(r["title"] == "Fixed 15s Cloudflare SSE hang" for r in strong_rows)
+
+
+def test_workspace_root_explicit_project_mention_focuses_child(registered_workspace):
+    child_proj = f"talkbuddy_{uuid.uuid4().hex[:6]}"
+
+    save(
+        path=f"{registered_workspace['root']}/{child_proj}",
+        user_id=registered_workspace["user_id"],
+        machine=registered_workspace["machine"],
+        title="Transcriber pipeline",
+        content="Audio chunks flow through the transcriber queue",
+        type="architecture",
+    )
+
+    rows = json.loads(
+        search_for_prompt(
+            path=registered_workspace["root"],
+            user_id=registered_workspace["user_id"],
+            machine=registered_workspace["machine"],
+            query=f"en {child_proj} revisa el transcriber ahora por favor",
+        )
+    )
+    assert any(r["title"] == "Transcriber pipeline" for r in rows)
