@@ -18,6 +18,16 @@ LISTENER = (
     / "login_listener.py"
 )
 
+ANTIGRAVITY_LISTENER = (
+    Path(__file__).resolve().parent.parent
+    / "plugin"
+    / "antigravity"
+    / "skills"
+    / "memodi-login"
+    / "scripts"
+    / "login_listener.py"
+)
+
 LOGIN_URL = "https://memodi.example/login"
 KEY = "mmd_" + "a" * 32
 EMAIL = "user@example.com"
@@ -66,6 +76,13 @@ def _finish(proc: subprocess.Popen) -> None:
     if proc.poll() is None:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+@pytest.mark.parametrize("listener", [LISTENER, ANTIGRAVITY_LISTENER])
+def test_listener_defers_annotations_for_macos_system_python(listener: Path):
+    # macOS ships Python 3.9, where evaluating `str | None` raises TypeError.
+    first_line = listener.read_text().splitlines()[0]
+    assert first_line == "from __future__ import annotations"
 
 
 def test_stderr_url_line_has_port_and_nonce():
