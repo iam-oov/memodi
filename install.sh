@@ -79,6 +79,8 @@ fi
 if [ -z "$MEMODI_API_KEY" ]; then
   if command -v python3 >/dev/null 2>&1; then
     LOGIN_OUT=$(python3 - "$LOGIN_URL" <<'PYEOF'
+from __future__ import annotations
+
 import hmac
 import http.server
 import os
